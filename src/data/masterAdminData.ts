@@ -8,6 +8,7 @@ export type DashboardMenuId =
   | 'policies'
   | 'monitoring'
   | 'audit'
+  | 'surat'
   | 'settings';
 
 export type AdminMenuId =
@@ -16,7 +17,8 @@ export type AdminMenuId =
   | 'admin-attendance'
   | 'admin-leave'
   | 'admin-onboarding'
-  | 'admin-reports';
+  | 'admin-reports'
+  | 'admin-surat';
 
 export type UserRoleName =
   | 'Master Admin'

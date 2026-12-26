@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   IdCard,
   LayoutDashboard,
+  FileText,
   LogOut,
   Menu,
   Settings,
@@ -22,6 +23,7 @@ import { UsersRbacPanel } from './UsersRbacPanel';
 import { PoliciesPanel } from './PoliciesPanel';
 import { MonitoringPanel } from './MonitoringPanel';
 import { SettingsPanel } from './SettingsPanel';
+import { SuratPanel } from './SuratPanel';
 import { NotificationBellMenu } from '../shared/NotificationBellMenu';
 
 interface MasterAdminDashboardProps {
@@ -43,6 +45,7 @@ const MENU_ITEMS: SidebarNavItem[] = [
   { id: 'users', label: 'Hak Akses', icon: Users },
   { id: 'policies', label: 'Kebijakan', icon: ClipboardCheck },
   { id: 'monitoring', label: 'Operasional', icon: Activity },
+  { id: 'surat', label: 'Surat HR', icon: FileText },
   { id: 'settings', label: 'Pengaturan', icon: Settings },
 ];
 
@@ -353,6 +356,15 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
               onRejectLeave={(id) => store.rejectLeave(id, actorLabel)}
               onConvertAlphaToIzin={(id) => store.convertAlphaToIzin(id, actorLabel)}
               onExtendPkwtContract={(id) => store.extendPkwtContract(id, actorLabel)}
+            />
+          )}
+          {activeMenu === 'surat' && (
+            <SuratPanel
+              records={store.suratRecords}
+              employees={store.employees}
+              settings={store.settings}
+              onIssue={(input) => store.issueSurat(input, actorLabel)}
+              onDelete={(id) => store.deleteSuratRecord(id, actorLabel)}
             />
           )}
           {activeMenu === 'settings' && (

@@ -80,6 +80,13 @@ import {
   type MasterAdminUser,
 } from '../utils/validation';
 import {
+  SuratCode,
+  SuratRecord,
+  buildSuratNumber,
+  findSuratTemplate,
+  nextSuratSequence,
+} from '../data/suratData';
+import {
   INITIAL_CLIENT_PAYROLL_RULES,
   INITIAL_PAYROLL_TARIFFS,
   type PayrollPeriodRun,
@@ -121,6 +128,7 @@ interface PersistedWorkspaceSlice {
   claimedPkwtCompensationNumbers: string[];
   settledResignEmployeeIds: string[];
   activityReports: EmployeeActivityReportRecord[];
+  suratRecords?: SuratRecord[];
 }
 
 function loadPersistedWorkspace(): Partial<PersistedWorkspaceSlice> {
@@ -314,6 +322,9 @@ export function useWorkspaceStore() {
   const [activityReports, setActivityReports] = useState<EmployeeActivityReportRecord[]>(
     initial.activityReports ?? INITIAL_ACTIVITY_REPORTS
   );
+  const [suratRecords, setSuratRecords] = useState<SuratRecord[]>(
+    initial.suratRecords ?? []
+  );
   const [notifications, setNotifications] = useState<WorkspaceNotificationRecord[]>(() => {
     const seeded: WorkspaceNotificationRecord[] = [];
     for (const lv of INITIAL_LEAVE_ABSENCES) {
@@ -453,6 +464,7 @@ export function useWorkspaceStore() {
         claimedPkwtCompensationNumbers,
         settledResignEmployeeIds,
         activityReports,
+        suratRecords,
       };
       window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -481,6 +493,7 @@ export function useWorkspaceStore() {
     claimedPkwtCompensationNumbers,
     settledResignEmployeeIds,
     activityReports,
+    suratRecords,
   ]);
 
   const appendAudit = (
@@ -3823,6 +3836,83 @@ export function useWorkspaceStore() {
     };
   };
 
+
+  // =========================================================================
+  // SURAT HR (SKK / SKPK / SKPB / SKN / KJS / BKK / PKK / ST / MUTASI / SP)
+  // =========================================================================
+
+  const issueSurat = (
+    input: {
+      code: SuratCode;
+      subjectName: string;
+      subjectRefId?: string;
+      employeeCode?: string;
+      values: Record<string, string>;
+      tanggal?: string;
+    },
+    actorLabel: string
+  ): { ok: boolean; record?: SuratRecord; error?: string } => {
+    const template = findSuratTemplate(input.code);
+    if (!template) {
+      return { ok: false, error: `Jenis surat ${input.code} tidak dikenal.` };
+    }
+    if (!input.subjectName.trim()) {
+      return { ok: false, error: 'Nama subjek surat wajib diisi.' };
+    }
+    const missing = template.requiredFields.filter(
+      (field) => !(input.values[field] ?? '').trim()
+    );
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        error: `Field wajib belum diisi: ${missing.join(', ')}.`,
+      };
+    }
+
+    const date = input.tanggal ? new Date(input.tanggal) : new Date();
+    const year = date.getFullYear();
+    const sequence = nextSuratSequence(suratRecords, input.code, year);
+    const number = buildSuratNumber({
+      sequence,
+      documentCode: template.documentCode,
+      department: template.department,
+      date,
+    });
+
+    const record: SuratRecord = {
+      id: `surat-${Date.now()}`,
+      code: input.code,
+      number,
+      subjectName: input.subjectName.trim(),
+      subjectRefId: input.subjectRefId,
+      employeeCode: input.employeeCode,
+      createdAt: date.toISOString(),
+      createdBy: actorLabel,
+      values: { ...input.values, nomor: number },
+    };
+
+    setSuratRecords((prev) => [record, ...prev]);
+    appendAudit(
+      actorLabel,
+      'Operasional',
+      `Menerbitkan surat ${template.title} (${number})`,
+      record.subjectName
+    );
+    return { ok: true, record };
+  };
+
+  const deleteSuratRecord = (id: string, actorLabel: string) => {
+    const target = suratRecords.find((r) => r.id === id);
+    if (!target) return;
+    setSuratRecords((prev) => prev.filter((r) => r.id !== id));
+    appendAudit(
+      actorLabel,
+      'Operasional',
+      `Menghapus catatan surat ${target.code} (${target.number})`,
+      target.subjectName
+    );
+  };
+
   const liveSnapshots = useMemo(
     () =>
       buildLiveOperationalSnapshots({
@@ -3925,6 +4015,9 @@ export function useWorkspaceStore() {
     applyExcelPayrollImport,
     updateSinglePayrollSlip,
     submitPayrollRunForApproval,
+    suratRecords,
+    issueSurat,
+    deleteSuratRecord,
   };
 }
 

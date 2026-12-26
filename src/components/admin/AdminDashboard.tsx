@@ -3,6 +3,7 @@ import {
   CalendarCheck2,
   Clock,
   FileSpreadsheet,
+  FileText,
   IdCard,
   LayoutDashboard,
   LogOut,
@@ -28,6 +29,7 @@ import { AdminAttendancePanel } from './AdminAttendancePanel';
 import { AdminLeavePanel } from './AdminLeavePanel';
 import { AdminOnboardingPkwtPanel } from './AdminOnboardingPkwtPanel';
 import { AdminReportsPanel } from './AdminReportsPanel';
+import { SuratPanel } from '../dashboard/SuratPanel';
 import { EmployeeModal } from '../dashboard/EmployeeModal';
 import { PkwtDocumentModal } from '../dashboard/PkwtDocumentModal';
 import { NotificationBellMenu } from '../shared/NotificationBellMenu';
@@ -51,6 +53,7 @@ const ADMIN_MENU_ITEMS: AdminSidebarNavItem[] = [
   { id: 'admin-leave', label: 'Cuti & Izin', icon: CalendarCheck2 },
   { id: 'admin-onboarding', label: 'Onboarding', icon: UserCheck },
   { id: 'admin-reports', label: 'Laporan', icon: FileSpreadsheet },
+  { id: 'admin-surat', label: 'Surat HR', icon: FileText },
 ];
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, store, onLogout }) => {
@@ -410,6 +413,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, store, onL
                 store.proposePkwtExtension(contractId, user.name, actorLabel)
               }
               onInspectEmployee={handleInspectByCode}
+            />
+          )}
+
+          {activeMenu === 'admin-surat' && (
+            <SuratPanel
+              records={store.suratRecords}
+              employees={scopedEmployees}
+              settings={store.settings}
+              onIssue={(input) => store.issueSurat(input, actorLabel)}
+              onDelete={(id) => store.deleteSuratRecord(id, actorLabel)}
             />
           )}
 
