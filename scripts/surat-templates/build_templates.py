@@ -194,6 +194,7 @@ RULES = {
         ("p", "Tempat / tanggal lahir",
          "Tempat / tanggal lahir\t:\t{tempat_lahir}, {tanggal_lahir}"),
         ("p", "Alamat", "Alamat\t\t\t:\t{alamat}"),
+        ("del", "DKI Jakarta"),
         ("p", "Adalah benar karyawan PT.",
          "Adalah benar karyawan PT. {perusahaan} yang di tempatkan di Area {area_asal}, yang "
          "akan dimutasikan sebagai berikut :"),
@@ -378,7 +379,13 @@ def op_para(doc, needle, new):
 
 
 def op_delete(doc, needle):
-    hits = [p for p in iter_paragraphs(doc) if needle in p.text]
+    paras = list(iter_paragraphs(doc))
+    # 1) coba cocok persis (setelah trim) supaya tidak salah sasaran ke baris lain
+    exact = [p for p in paras if p.text.strip() == needle.strip()]
+    if len(exact) == 1:
+        delete_paragraph(exact[0])
+        return 1
+    hits = [p for p in paras if needle in p.text]
     if len(hits) != 1:
         raise SystemExit(f"  !! del '{needle}' cocok {len(hits)} (harus 1)")
     delete_paragraph(hits[0])
