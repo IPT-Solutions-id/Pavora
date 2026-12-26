@@ -559,7 +559,29 @@ export interface EmployeeRecord {
   bpjsKesehatanCardDataUrl?: string;
   bpjsKetenagakerjaanCardName?: string;
   bpjsKetenagakerjaanCardDataUrl?: string;
+  bpjsSegment?: BpjsSegmentType;
+  bpjsContributionBearer?: BpjsContributionBearer;
+  bpjsBpuMonthlyFee?: number;
+  wageBasis?: WageBasisType;
+  dailyRate?: number;
+  thrEligibility?: ThrEligibilityType;
+  thrFixedAmount?: number;
 }
+
+export type BpjsSegmentType =
+  | 'PU Lengkap'
+  | 'PU Tanpa JP'
+  | 'BPU JKK + JKM'
+  | 'BPU JKK + JKM + JHT'
+  | 'Non-BPJS';
+
+export type BpjsContributionBearer = 'Karyawan & Perusahaan' | 'Ditanggung Perusahaan';
+
+export type WageBasisType = 'Bulanan' | 'Harian';
+
+export type ThrEligibilityType = 'Otomatis' | 'Tidak Dapat' | 'Kebijakan Tetap';
+
+export type IncentiveSchemeType = 'Manual' | 'Kehadiran' | 'Per Unit' | 'Tier Target';
 
 export interface EmployeeFormInput {
   employeeCode: string;
@@ -623,6 +645,13 @@ export interface EmployeeFormInput {
   bpjsKesehatanCardDataUrl?: string;
   bpjsKetenagakerjaanCardName?: string;
   bpjsKetenagakerjaanCardDataUrl?: string;
+  bpjsSegment?: BpjsSegmentType;
+  bpjsContributionBearer?: BpjsContributionBearer;
+  bpjsBpuMonthlyFee?: number;
+  wageBasis?: WageBasisType;
+  dailyRate?: number;
+  thrEligibility?: ThrEligibilityType;
+  thrFixedAmount?: number;
 }
 
 export const INITIAL_ENTITIES: EntityRecord[] = [

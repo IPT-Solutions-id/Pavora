@@ -17,6 +17,7 @@ import {
 } from '../../data/masterAdminData';
 import { formatIsoToShortIndoDate } from '../../utils/leaveFormPdfGenerator';
 import { LeaveFormPdfModal } from '../shared/LeaveFormPdfModal';
+import { useToast } from '../shared/FeedbackProvider';
 
 const LEAVE_TYPE_OPTIONS: { value: LeaveRequestType; label: string; hint: string }[] = [
   { value: 'Cuti Tahunan', label: 'Cuti Tahunan', hint: 'Memotong jatah cuti tahunan' },
@@ -131,6 +132,7 @@ export const EmployeeLeavePanel: React.FC<EmployeeLeavePanelProps> = ({
   onOpenSkdPreview,
   onFeedback,
 }) => {
+  const toast = useToast();
   const todayIso = useMemo(() => getTodayIso(), []);
   const [leaveType, setLeaveType] = useState<LeaveRequestType>('Cuti Tahunan');
   const [categoryDetail, setCategoryDetail] = useState('Cuti Tahunan');
@@ -311,10 +313,13 @@ export const EmployeeLeavePanel: React.FC<EmployeeLeavePanelProps> = ({
 
     onFeedback({ tone: res.ok ? 'success' : 'error', message: res.message });
     if (res.ok) {
+      toast.success(res.message);
       setLeaveReason('');
       setSkdFileName('');
       setSkdFileDataUrl('');
       setDoctorOrClinicName('');
+    } else {
+      toast.error(res.message);
     }
   };
 

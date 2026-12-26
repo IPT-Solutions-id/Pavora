@@ -23,6 +23,13 @@ import {
   generateSwaproLeavePdfBytes,
 } from './leaveFormPdfGenerator';
 import {
+  MAX_VISIBLE_TOASTS,
+  appendToastItem,
+  getDefaultToastDurationMs,
+  removeToastItem,
+  resolveConfirmDialogConfig,
+} from './feedbackHelpers';
+import {
   validateDemoRequest,
   formatHeadcountLabel,
   validateLoginForm,
@@ -128,9 +135,11 @@ import {
 } from './overviewAnalytics';
 import {
   buildActivityStampOverlayLines,
+  evaluateDevicePermissionsChecklist,
   formatGpsCoordinateText,
   formatReverseGeocodeAddress,
   formatTimestampCameraLabel,
+  mapBrowserPermissionState,
 } from './activityTimestampCamera';
 import {
   INITIAL_APPLICANT_PROFILES,
@@ -181,18 +190,31 @@ import {
   formatBpjsTkDisplay,
 } from './bpjsCard';
 import {
+  DEFAULT_INCENTIVE_TIERS,
+  INITIAL_CLIENT_PAYROLL_RULES,
   INITIAL_PAYROLL_TARIFFS,
   INITIAL_REGIONAL_WAGE_TIERS,
   buildPayrollRecapWorkbookBytes,
+  buildPayrollRunKey,
   buildPayrollTemplateWorkbookBytes,
+  calculateIncentiveByScheme,
   calculateIndonesianPph21Ter,
+  calculateJoinProrataRatio,
+  calculateOvertimePayPp35,
   calculatePkwtCompensationAmount,
   calculateResignProrataRatio,
+  calculateThrAmount,
   computePayrollHeadcountSummary,
   computePayrollSlip,
+  detectPayrollBatchAnomalies,
   isEmployeeEligibleForPayrollRun,
   parseAndValidatePayrollExcel,
+  parseFlexibleLogDateIso,
+  resolveClientPayrollRule,
   resolveEmployeeBaseSalary,
+  resolvePayrollCutoffWindow,
+  summarizeEmployeeAttendanceForPayroll,
+  summarizePayrollPeriodRun,
   upsertPayrollSlipsIdempotent,
 } from './payrollCalculator';
 import {
@@ -3061,6 +3083,753 @@ test('Reverse geocoded address formats Indonesian locations, embeds ALAMAT line 
   assert.ok(csvWithAddress.includes('Alamat GPS'));
   assert.ok(csvWithAddress.includes('Jl. Prof. Dr. Soepomo, Tebet Barat, Jakarta Selatan'));
 });
+
+test('Global confirmation modal defaults, toast queue deduplication/capping, and zero native window.confirm/alert calls', () => {
+  const dangerCfg = resolveConfirmDialogConfig({
+    title: 'Apakah Anda yakin ingin menghapus data?',
+    message: 'Data karyawan akan dihapus.',
+    tone: 'danger',
+  });
+  assert.equal(dangerCfg.confirmLabel, 'Ya, Hapus');
+  assert.equal(dangerCfg.cancelLabel, 'Batal');
+  assert.equal(dangerCfg.tone, 'danger');
+
+  const warnCfg = resolveConfirmDialogConfig({
+    title: 'Nonaktifkan Akun?',
+    message: 'Akun akan dinonaktifkan.',
+    tone: 'warning',
+    confirmLabel: 'Ya, Nonaktifkan',
+  });
+  assert.equal(warnCfg.confirmLabel, 'Ya, Nonaktifkan');
+  assert.equal(warnCfg.tone, 'warning');
+
+  const primaryCfg = resolveConfirmDialogConfig({
+    title: '',
+    message: '',
+    tone: 'primary',
+  });
+  assert.equal(primaryCfg.title, 'Konfirmasi Tindakan');
+  assert.equal(primaryCfg.confirmLabel, 'Konfirmasi');
+
+  // Toast duration defaults
+  assert.ok(getDefaultToastDurationMs('error') > getDefaultToastDurationMs('success'));
+
+  // Toast deduplication and MAX_VISIBLE_TOASTS capping
+  let queue = appendToastItem([], {
+    id: 't1',
+    tone: 'success',
+    message: 'Data disimpan.',
+    durationMs: 3800,
+    createdAt: 1,
+  });
+  queue = appendToastItem(queue, {
+    id: 't2',
+    tone: 'success',
+    message: 'data disimpan.',
+    durationMs: 3800,
+    createdAt: 2,
+  });
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].id, 't2');
+
+  for (let i = 3; i <= 8; i += 1) {
+    queue = appendToastItem(queue, {
+      id: `t${i}`,
+      tone: 'info',
+      message: `Notifikasi ke-${i}`,
+      durationMs: 3800,
+      createdAt: i,
+    });
+  }
+  assert.equal(queue.length, MAX_VISIBLE_TOASTS);
+  assert.equal(queue[queue.length - 1].id, 't8');
+
+  queue = removeToastItem(queue, 't8');
+  assert.equal(queue.length, MAX_VISIBLE_TOASTS - 1);
+
+  // Verify no native window.confirm( or window.alert( calls exist in src/
+  const walkTsFiles = (dir: string): string[] => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const out: string[] = [];
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...walkTsFiles(full));
+      } else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.test.ts')) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  const srcFiles = walkTsFiles(path.resolve(process.cwd(), 'src'));
+  for (const filePath of srcFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.equal(
+      /\bwindow\.(confirm|alert)\s*\(/.test(content),
+      false,
+      `Found prohibited native window.confirm/alert call in ${filePath}`
+    );
+  }
+});
+
+test('2-step Device Permissions Checklist (Camera + GPS) evaluates readiness, auto-skip, and blocked states cleanly', () => {
+  assert.equal(mapBrowserPermissionState('granted'), 'granted');
+  assert.equal(mapBrowserPermissionState('denied'), 'denied');
+  assert.equal(mapBrowserPermissionState('prompt'), 'prompt');
+  assert.equal(mapBrowserPermissionState(undefined), 'prompt');
+
+  // Both granted -> auto-skip checklist straight to live camera
+  const bothReady = evaluateDevicePermissionsChecklist('granted', 'granted');
+  assert.equal(bothReady.readyCount, 2);
+  assert.equal(bothReady.totalCount, 2);
+  assert.equal(bothReady.allGranted, true);
+  assert.equal(bothReady.canProceedToCamera, true);
+  assert.equal(bothReady.hasBlockedPermission, false);
+  assert.equal(bothReady.recommendedPhase, 'camera');
+
+  // Neither granted yet -> show 2-step checklist, cannot proceed until camera is granted
+  const initialPrompt = evaluateDevicePermissionsChecklist('prompt', 'prompt');
+  assert.equal(initialPrompt.readyCount, 0);
+  assert.equal(initialPrompt.allGranted, false);
+  assert.equal(initialPrompt.canProceedToCamera, false);
+  assert.equal(initialPrompt.recommendedPhase, 'checklist');
+
+  // Camera granted, GPS denied -> show checklist with recovery hint, but still allow proceeding to camera
+  const camOnly = evaluateDevicePermissionsChecklist('granted', 'denied');
+  assert.equal(camOnly.readyCount, 1);
+  assert.equal(camOnly.allGranted, false);
+  assert.equal(camOnly.canProceedToCamera, true);
+  assert.equal(camOnly.hasBlockedPermission, true);
+  assert.equal(camOnly.recommendedPhase, 'checklist');
+
+  // Camera denied, GPS granted -> cannot proceed to camera
+  const gpsOnly = evaluateDevicePermissionsChecklist('denied', 'granted');
+  assert.equal(gpsOnly.readyCount, 1);
+  assert.equal(gpsOnly.canProceedToCamera, false);
+  assert.equal(gpsOnly.hasBlockedPermission, true);
+  assert.equal(gpsOnly.recommendedPhase, 'checklist');
+});
+
+test('Per-client payroll cut-off windows filter attendance accurately and support per-client batch summaries', () => {
+  assert.equal(INITIAL_CLIENT_PAYROLL_RULES.length >= 5, true);
+
+  // Adira: 21-20 cut-off, payday 25 same month
+  const adiraRule = resolveClientPayrollRule(
+    'Adira Finance — Penempatan Regional',
+    INITIAL_PAYROLL_TARIFFS
+  );
+  const adiraWin = resolvePayrollCutoffWindow('2026-11', adiraRule);
+  assert.equal(adiraWin.startIso, '2026-10-21');
+  assert.equal(adiraWin.endIso, '2026-11-20');
+  assert.equal(adiraWin.paydayIso, '2026-11-25');
+  assert.equal(adiraWin.label, '21 Okt – 20 Nov 2026');
+
+  // BAF: 26-25 cut-off, payday 1 next month
+  const bafRule = resolveClientPayrollRule(
+    'BAF — Layanan Operasional Cabang',
+    INITIAL_PAYROLL_TARIFFS
+  );
+  const bafWin = resolvePayrollCutoffWindow('2026-11', bafRule);
+  assert.equal(bafWin.startIso, '2026-10-26');
+  assert.equal(bafWin.endIso, '2026-11-25');
+  assert.equal(bafWin.paydayIso, '2026-12-01');
+
+  // FIFGROUP: calendar month (1 - end of month)
+  const fifRule = resolveClientPayrollRule('FIFGROUP — Area Jawa Timur', INITIAL_PAYROLL_TARIFFS);
+  const fifWin = resolvePayrollCutoffWindow('2026-11', fifRule);
+  assert.equal(fifWin.startIso, '2026-11-01');
+  assert.equal(fifWin.endIso, '2026-11-30');
+  assert.equal(fifWin.paydayIso, '2026-11-30');
+
+  // Date parser supports ISO and Indonesian formats
+  assert.equal(parseFlexibleLogDateIso('2026-11-12'), '2026-11-12');
+  assert.equal(parseFlexibleLogDateIso('25 Okt 2026'), '2026-10-25');
+  assert.equal(parseFlexibleLogDateIso('10 Nov 2026 – 12 Nov 2026'), '2026-11-10');
+
+  const adiraEmp = INITIAL_EMPLOYEES.find(
+    (e) => e.entityName === 'Adira Finance — Penempatan Regional' && e.status === 'Aktif'
+  );
+  const bafEmp = INITIAL_EMPLOYEES.find(
+    (e) => e.entityName === 'BAF — Layanan Operasional Cabang' && e.status === 'Aktif'
+  );
+  assert.ok(adiraEmp && bafEmp);
+
+  // Attendance logs spanning boundary dates:
+  // 25 Okt 2026 is inside Adira (21 Okt - 20 Nov) but BEFORE BAF (26 Okt - 25 Nov).
+  // 22 Nov 2026 is AFTER Adira (21 Okt - 20 Nov) but INSIDE BAF (26 Okt - 25 Nov).
+  const syntheticLogs = [
+    {
+      id: 'log-oct-25',
+      employeeCode: adiraEmp.employeeCode,
+      employeeName: adiraEmp.fullName,
+      employmentType: adiraEmp.employmentType,
+      entityName: adiraEmp.entityName,
+      dateLabel: '25 Okt 2026',
+      checkIn: '—',
+      checkOut: '—',
+      status: 'Alpha' as const,
+      lateMinutes: 0,
+      locationUsed: '-',
+      notes: 'Inside Adira cut-off',
+    },
+    {
+      id: 'log-nov-22-adira',
+      employeeCode: adiraEmp.employeeCode,
+      employeeName: adiraEmp.fullName,
+      employmentType: adiraEmp.employmentType,
+      entityName: adiraEmp.entityName,
+      dateLabel: '22 Nov 2026',
+      checkIn: '—',
+      checkOut: '—',
+      status: 'Alpha' as const,
+      lateMinutes: 30,
+      locationUsed: '-',
+      notes: 'Outside Adira Nov cut-off (belongs to Dec)',
+    },
+    {
+      id: 'log-oct-25-baf',
+      employeeCode: bafEmp.employeeCode,
+      employeeName: bafEmp.fullName,
+      employmentType: bafEmp.employmentType,
+      entityName: bafEmp.entityName,
+      dateLabel: '25 Okt 2026',
+      checkIn: '—',
+      checkOut: '—',
+      status: 'Alpha' as const,
+      lateMinutes: 45,
+      locationUsed: '-',
+      notes: 'Before BAF Nov cut-off',
+    },
+    {
+      id: 'log-nov-22-baf',
+      employeeCode: bafEmp.employeeCode,
+      employeeName: bafEmp.fullName,
+      employmentType: bafEmp.employmentType,
+      entityName: bafEmp.entityName,
+      dateLabel: '22 Nov 2026',
+      checkIn: '08:20 WIB',
+      checkOut: '17:00 WIB',
+      status: 'Telat' as const,
+      lateMinutes: 20,
+      locationUsed: '-',
+      notes: 'Inside BAF Nov cut-off',
+    },
+  ];
+
+  const adiraAtt = summarizeEmployeeAttendanceForPayroll(adiraEmp, syntheticLogs, [], adiraWin);
+  assert.equal(adiraAtt.alphaDays, 1);
+  assert.equal(adiraAtt.lateMinutes, 0);
+
+  const bafAtt = summarizeEmployeeAttendanceForPayroll(bafEmp, syntheticLogs, [], bafWin);
+  assert.equal(bafAtt.alphaDays, 0);
+  assert.equal(bafAtt.lateMinutes, 20);
+
+  // Per-client batch run summarization isolates Adira from BAF
+  const adiraSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: adiraEmp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: syntheticLogs,
+    leaveAbsences: [],
+  });
+  const bafSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: bafEmp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: syntheticLogs,
+    leaveAbsences: [],
+  });
+  assert.equal(adiraSlip.cutoffLabel, '21 Okt – 20 Nov 2026');
+  assert.equal(adiraSlip.alphaDaysCount, 1);
+  assert.equal(bafSlip.cutoffLabel, '26 Okt – 25 Nov 2026');
+  assert.equal(bafSlip.alphaDaysCount, 0);
+  assert.equal(bafSlip.lateMinutesCount, 20);
+
+  const adiraRun = summarizePayrollPeriodRun(
+    '2026-11',
+    [adiraSlip, bafSlip],
+    undefined,
+    adiraEmp.entityName
+  );
+  assert.equal(adiraRun.runKey, buildPayrollRunKey('2026-11', adiraEmp.entityName));
+  assert.equal(adiraRun.totalEmployees, 1);
+  assert.equal(adiraRun.totalThp, adiraSlip.takeHomePay);
+});
+
+test('BPJS segmentation supports PU Lengkap, PU Tanpa JP, BPU JKK+JKM, BPU JKK+JKM+JHT, Non-BPJS, company-borne bearer, JKK risk tiers & PDF generation', async () => {
+  const emp = INITIAL_EMPLOYEES.find((e) => e.status === 'Aktif');
+  assert.ok(emp);
+
+  // 1. PU Tanpa JP -> JP employee & company must be 0, Kes & JHT active
+  const puNoJp = computePayrollSlip({
+    period: '2026-11',
+    employee: emp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: { bpjsSegmentOverride: 'PU Tanpa JP' },
+  });
+  assert.equal(puNoJp.bpjsSegment, 'PU Tanpa JP');
+  assert.ok(puNoJp.bpjsKesEmployee > 0);
+  assert.ok(puNoJp.bpjsTkJhtEmployee > 0);
+  assert.equal(puNoJp.bpjsTkJpEmployee, 0);
+  assert.equal(puNoJp.bpjsTkJpCompany, 0);
+
+  // 2. PU Lengkap Ditanggung Perusahaan -> Employee BPJS = 0, Company absorbs employee share
+  const puCompBorne = computePayrollSlip({
+    period: '2026-11',
+    employee: emp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: {
+      bpjsSegmentOverride: 'PU Lengkap',
+      bpjsBearerOverride: 'Ditanggung Perusahaan',
+    },
+  });
+  assert.equal(puCompBorne.bpjsKesEmployee, 0);
+  assert.equal(puCompBorne.bpjsTkJhtEmployee, 0);
+  assert.equal(puCompBorne.bpjsTkJpEmployee, 0);
+  assert.equal(
+    puCompBorne.bpjsKesCompany,
+    Math.round(Math.min(puCompBorne.baseSalary, INITIAL_PAYROLL_TARIFFS.bpjsKesWageCap) * 0.04) +
+      Math.round(Math.min(puCompBorne.baseSalary, INITIAL_PAYROLL_TARIFFS.bpjsKesWageCap) * 0.01)
+  );
+
+  // 3. BPU JKK + JKM (flat Rp 16.800 deducted from employee)
+  const bpuBasic = computePayrollSlip({
+    period: '2026-11',
+    employee: emp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: { bpjsSegmentOverride: 'BPU JKK + JKM' },
+  });
+  assert.equal(bpuBasic.bpjsSegment, 'BPU JKK + JKM');
+  assert.equal(bpuBasic.bpjsKesEmployee, 0);
+  assert.equal(bpuBasic.bpjsTkJhtEmployee, 0);
+  assert.equal(bpuBasic.bpjsTkJpEmployee, 0);
+  assert.equal(bpuBasic.bpjsBpuEmployee, 16800);
+  assert.equal(bpuBasic.bpjsBpuCompany, 0);
+
+  // 4. BPU JKK + JKM + JHT (flat Rp 36.800 borne by company)
+  const bpuCompBorne = computePayrollSlip({
+    period: '2026-11',
+    employee: emp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: {
+      bpjsSegmentOverride: 'BPU JKK + JKM + JHT',
+      bpjsBearerOverride: 'Ditanggung Perusahaan',
+    },
+  });
+  assert.equal(bpuCompBorne.bpjsBpuEmployee, 0);
+  assert.equal(bpuCompBorne.bpjsBpuCompany, 36800);
+  assert.equal(bpuCompBorne.totalCompanyCost, bpuCompBorne.grossIncome + 36800 + bpuCompBorne.pph21CompanySubsidy);
+
+  // 5. Non-BPJS -> all BPJS values 0
+  const nonBpjs = computePayrollSlip({
+    period: '2026-11',
+    employee: emp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: { bpjsSegmentOverride: 'Non-BPJS' },
+  });
+  assert.equal(nonBpjs.bpjsKesEmployee, 0);
+  assert.equal(nonBpjs.bpjsTkJhtEmployee, 0);
+  assert.equal(nonBpjs.bpjsTkJpEmployee, 0);
+  assert.equal(nonBpjs.bpjsBpuEmployee, 0);
+  assert.equal(nonBpjs.bpjsKesCompany, 0);
+  assert.equal(nonBpjs.bpjsTkJkkCompany, 0);
+
+  // 6. JKK Risk Tier (1.74% Sangat Tinggi) accurately raises company JKK contribution
+  const highRiskTariffs = {
+    ...INITIAL_PAYROLL_TARIFFS,
+    clientRules: INITIAL_CLIENT_PAYROLL_RULES.map((r) =>
+      r.entityName === emp.entityName ? { ...r, jkkRiskRate: 0.0174 } : r
+    ),
+  };
+  const highRiskSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: emp,
+    entities: INITIAL_ENTITIES,
+    tariffs: highRiskTariffs,
+    attendanceLogs: [],
+    leaveAbsences: [],
+  });
+  assert.equal(highRiskSlip.jkkRiskRate, 0.0174);
+  assert.equal(highRiskSlip.bpjsTkJkkCompany, Math.round(highRiskSlip.baseSalary * 0.0174));
+
+  // 7. Official Slip Gaji PDF generates cleanly for BPU slip with Cut-Off & Segmen BPJS
+  const pubDir = path.resolve(process.cwd(), 'public');
+  const readAsset = (rel: string) => new Uint8Array(fs.readFileSync(path.join(pubDir, rel)));
+  const bpuPdfBytes = await generateSlipGajiPdfBytes([bpuBasic], INITIAL_SETTINGS, {
+    regularFont: readAsset('fonts/carlito-latin-400-normal.ttf'),
+    boldFont: readAsset('fonts/carlito-latin-700-normal.ttf'),
+    logoPng: readAsset('assets/pkwt/swapro-logo.png'),
+  });
+  assert.ok(bpuPdfBytes.byteLength > 5000);
+  const loadedBpuPdf = await PDFDocument.load(bpuPdfBytes);
+  assert.equal(loadedBpuPdf.getPageCount(), 1);
+});
+
+test('Automated Pay Group (Bulanan/Harian), Join Pro-Rata, Daily Meal/Transport Allowance, PP 35/2021 1/173 Overtime & 4-Scheme Incentive Engine', () => {
+  const emp = INITIAL_EMPLOYEES.find((e) => e.status === 'Aktif');
+  assert.ok(emp);
+
+  // 1. Mid-cutoff Join Pro-rata calculation
+  const joinProrata = calculateJoinProrataRatio({
+    cutoffStartIso: '2026-10-21',
+    cutoffEndIso: '2026-11-20',
+    joinDate: '2026-11-05',
+    fullBaseSalary: 5400000,
+  });
+  assert.equal(joinProrata.isJoinProrated, true);
+  assert.ok(joinProrata.activeDays > 0 && joinProrata.activeDays < joinProrata.totalDays);
+  assert.ok(joinProrata.proratedBaseSalary < 5400000);
+
+  const midJoinEmp = {
+    ...emp,
+    joinDate: '2026-11-05',
+    wageBasis: 'Bulanan' as const,
+  };
+  const empBase = resolveEmployeeBaseSalary(
+    midJoinEmp,
+    INITIAL_ENTITIES,
+    INITIAL_PAYROLL_TARIFFS.regionalTiers
+  ).baseSalary;
+  const empCutoff = resolvePayrollCutoffWindow(
+    '2026-11',
+    resolveClientPayrollRule(midJoinEmp.entityName, INITIAL_PAYROLL_TARIFFS)
+  );
+  const expectedEmpProrata = calculateJoinProrataRatio({
+    cutoffStartIso: empCutoff.startIso,
+    cutoffEndIso: empCutoff.endIso,
+    joinDate: '2026-11-05',
+    fullBaseSalary: empBase,
+  });
+  const joinSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: midJoinEmp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+  });
+  assert.equal(joinSlip.joinProrated, true);
+  assert.equal(joinSlip.baseSalary, expectedEmpProrata.proratedBaseSalary);
+
+  // 2. Harian / PKHL Pay Group + Daily Meal/Transport Allowance + BPU default fallback
+  const harianTariffs = {
+    ...INITIAL_PAYROLL_TARIFFS,
+    clientRules: INITIAL_CLIENT_PAYROLL_RULES.map((r) =>
+      r.entityName === emp.entityName
+        ? {
+            ...r,
+            dailyMealTransportRate: 40000,
+            defaultBpjsSegment: 'PU Lengkap' as const,
+          }
+        : r
+    ),
+  };
+  const harianEmp = {
+    ...emp,
+    wageBasis: 'Harian' as const,
+    dailyRate: 200000,
+  };
+  const harianSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: harianEmp,
+    entities: INITIAL_ENTITIES,
+    tariffs: harianTariffs,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: { presentDaysOverride: 15 },
+  });
+  assert.equal(harianSlip.wageBasis, 'Harian');
+  assert.equal(harianSlip.presentDaysCount, 15);
+  assert.equal(harianSlip.baseSalary, 3000000);
+  assert.equal(harianSlip.attendanceAllowance, 600000);
+  assert.equal(harianSlip.belowUmrWarning, false);
+  assert.equal(harianSlip.bpjsSegment, 'BPU JKK + JKM');
+
+  // 3. PP 35/2021 1/173 Overtime Calculator (Workday + Holiday)
+  // Monthly wage 5,190,000 => hourlyRate = 30,000
+  // Workday 3h = 1.5 + 2 + 2 = 5.5x => 165,000
+  // Holiday 10h = (8*2) + (1*3) + (1*4) = 23x => 690,000
+  // Total = 855,000
+  const otResult = calculateOvertimePayPp35(5190000, 3, 10);
+  assert.equal(otResult.hourlyRate, 30000);
+  assert.equal(otResult.workdayMultiplierHours, 5.5);
+  assert.equal(otResult.holidayMultiplierHours, 23);
+  assert.equal(otResult.overtimePay, 855000);
+
+  // 4. 4-Scheme Automated Incentive Engine
+  assert.equal(
+    calculateIncentiveByScheme({
+      scheme: 'Manual',
+      manualAmount: 450000,
+      alphaDays: 0,
+      lateCount: 0,
+      attendanceBonusAmount: 300000,
+      attendanceBonusMaxLateCount: 0,
+      attendanceBonusRequireZeroAlpha: true,
+      units: 0,
+      unitRate: 0,
+      achievementPct: 0,
+    }),
+    450000
+  );
+  assert.equal(
+    calculateIncentiveByScheme({
+      scheme: 'Kehadiran',
+      manualAmount: 0,
+      alphaDays: 0,
+      lateCount: 1,
+      attendanceBonusAmount: 300000,
+      attendanceBonusMaxLateCount: 1,
+      attendanceBonusRequireZeroAlpha: true,
+      units: 0,
+      unitRate: 0,
+      achievementPct: 0,
+    }),
+    300000
+  );
+  assert.equal(
+    calculateIncentiveByScheme({
+      scheme: 'Kehadiran',
+      manualAmount: 0,
+      alphaDays: 1,
+      lateCount: 0,
+      attendanceBonusAmount: 300000,
+      attendanceBonusMaxLateCount: 1,
+      attendanceBonusRequireZeroAlpha: true,
+      units: 0,
+      unitRate: 0,
+      achievementPct: 0,
+    }),
+    0
+  );
+  assert.equal(
+    calculateIncentiveByScheme({
+      scheme: 'Per Unit',
+      manualAmount: 0,
+      alphaDays: 0,
+      lateCount: 0,
+      attendanceBonusAmount: 0,
+      attendanceBonusMaxLateCount: 0,
+      attendanceBonusRequireZeroAlpha: true,
+      units: 25,
+      unitRate: 15000,
+      achievementPct: 0,
+    }),
+    375000
+  );
+  assert.equal(
+    calculateIncentiveByScheme({
+      scheme: 'Tier Target',
+      manualAmount: 0,
+      alphaDays: 0,
+      lateCount: 0,
+      attendanceBonusAmount: 0,
+      attendanceBonusMaxLateCount: 0,
+      attendanceBonusRequireZeroAlpha: true,
+      units: 0,
+      unitRate: 0,
+      achievementPct: 125,
+      tiers: DEFAULT_INCENTIVE_TIERS,
+    }),
+    1750000
+  );
+});
+
+test('THR Permenaker 6/2016 + TER PPh 21, Auto PKWT Compensation, Pre-ACC Anomaly Detection, Excel Roundtrip & PDF', async () => {
+  const activeEmps = INITIAL_EMPLOYEES.filter((e) => e.status === 'Aktif');
+  assert.ok(activeEmps.length >= 2);
+  const baseEmp = activeEmps[0];
+  const otherEmp = activeEmps[1];
+
+  // 1. THR Permenaker 6/2016 calculation
+  const fullThr = calculateThrAmount({
+    joinDate: '2024-01-10',
+    period: '2026-11',
+    monthlyWageBase: 6000000,
+    eligibility: 'Otomatis',
+  });
+  assert.equal(fullThr.eligible, true);
+  assert.equal(fullThr.amount, 6000000);
+
+  const prorataThr = calculateThrAmount({
+    joinDate: '2026-05-01',
+    period: '2026-11',
+    monthlyWageBase: 6000000,
+    eligibility: 'Otomatis',
+  });
+  assert.equal(prorataThr.eligible, true);
+  assert.equal(prorataThr.tenureMonths, 7);
+  assert.equal(prorataThr.amount, 3500000);
+
+  const excludedThr = calculateThrAmount({
+    joinDate: '2024-01-10',
+    period: '2026-11',
+    monthlyWageBase: 6000000,
+    eligibility: 'Tidak Dapat',
+  });
+  assert.equal(excludedThr.eligible, false);
+  assert.equal(excludedThr.amount, 0);
+
+  const fixedPolicyThr = calculateThrAmount({
+    joinDate: '2026-08-01',
+    period: '2026-11',
+    monthlyWageBase: 6000000,
+    eligibility: 'Kebijakan Tetap',
+    policyFixedAmount: 1500000,
+  });
+  assert.equal(fixedPolicyThr.amount, 1500000);
+
+  // Include THR feeds into grossIncome and automatically raises TER PPh 21
+  const slipWithoutThr = computePayrollSlip({
+    period: '2026-11',
+    employee: { ...baseEmp, joinDate: '2024-01-10' },
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    includeThr: false,
+  });
+  const slipWithThr = computePayrollSlip({
+    period: '2026-11',
+    employee: { ...baseEmp, joinDate: '2024-01-10' },
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    includeThr: true,
+  });
+  assert.equal(slipWithoutThr.thrAmount, 0);
+  assert.ok((slipWithThr.thrAmount ?? 0) >= slipWithThr.baseSalary);
+  assert.ok(slipWithThr.grossIncome > slipWithoutThr.grossIncome);
+  assert.ok(slipWithThr.pph21Employee >= slipWithoutThr.pph21Employee);
+
+  // 2. Auto PKWT End-of-Contract Compensation when contractEndDate inside cut-off window
+  const adiraRule = resolveClientPayrollRule(baseEmp.entityName, INITIAL_PAYROLL_TARIFFS);
+  const cutoff = resolvePayrollCutoffWindow('2026-11', adiraRule);
+  const duePkwtEmp = {
+    ...baseEmp,
+    contractType: 'PKWT' as const,
+    contractNumber: 'PKWT-TEST-AUTO-01',
+    contractStartDate: '2025-11-10',
+    contractEndDate: cutoff.endIso,
+  };
+  const duePkwtSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: duePkwtEmp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    autoIncludeDuePkwtComp: true,
+    claimedPkwtNumbers: [],
+  });
+  assert.equal(duePkwtSlip.autoPkwtCompTriggered, true);
+  assert.ok(duePkwtSlip.pkwtCompensation > 0);
+
+  // Anti-double: already claimed skips auto trigger
+  const alreadyClaimedSlip = computePayrollSlip({
+    period: '2026-11',
+    employee: duePkwtEmp,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    autoIncludeDuePkwtComp: true,
+    claimedPkwtNumbers: ['PKWT-TEST-AUTO-01'],
+  });
+  assert.equal(alreadyClaimedSlip.autoPkwtCompTriggered, false);
+  assert.equal(alreadyClaimedSlip.pkwtCompensation, 0);
+
+  // 3. Pre-ACC Anomaly Detection (duplicate bank account, extreme deduction, THP spike vs previous period)
+  const dupBankEmpA = { ...baseEmp, bankAccountNumber: '1234567890' };
+  const dupBankEmpB = { ...otherEmp, bankAccountNumber: '1234567890' };
+  const slipA = computePayrollSlip({
+    period: '2026-11',
+    employee: dupBankEmpA,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: { variableAllowance: 3000000, overtimeWorkdayHours: 10 },
+    includeThr: false,
+  });
+  const slipB = computePayrollSlip({
+    period: '2026-11',
+    employee: dupBankEmpB,
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    edits: { loanKasbonDeduction: 4000000 },
+  });
+  const prevSlipOct = computePayrollSlip({
+    period: '2026-10',
+    employee: { ...baseEmp, joinDate: '2024-01-10' },
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+    includeThr: false,
+  });
+  const anomalies = detectPayrollBatchAnomalies([slipA, slipB], [prevSlipOct]);
+  assert.ok(anomalies.some((a) => a.category === 'rekening-ganda' && a.severity === 'critical'));
+  assert.ok(anomalies.some((a) => a.category === 'selisih-thp'));
+  assert.ok(anomalies.some((a) => a.category === 'potongan-ekstrem'));
+
+  // 4. Template & Recap Excel bytes compile & parse new columns
+  const tplBytes = buildPayrollTemplateWorkbookBytes({
+    period: '2026-11',
+    employees: [baseEmp],
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+  });
+  assert.ok(tplBytes.byteLength > 1000);
+  const parsedTpl = parseAndValidatePayrollExcel({
+    fileBytes: tplBytes,
+    fileName: 'Template_Payroll_PEVORA_2026-11.xlsx',
+    period: '2026-11',
+    mode: 'variable-merge',
+    employees: [baseEmp],
+    entities: INITIAL_ENTITIES,
+    tariffs: INITIAL_PAYROLL_TARIFFS,
+    attendanceLogs: [],
+    leaveAbsences: [],
+  });
+  assert.equal(parsedTpl.errorCount, 0);
+  assert.equal(parsedTpl.validCount + parsedTpl.warningCount, 1);
+
+  const recapBytes = buildPayrollRecapWorkbookBytes([slipWithThr], 'November 2026');
+  assert.ok(recapBytes.byteLength > 1000);
+
+  // 5. Slip Gaji PDF renders THR & PP 35/2021 Overtime cleanly on single A4 page
+  const pubDir = path.resolve(process.cwd(), 'public');
+  const readAsset = (rel: string) => new Uint8Array(fs.readFileSync(path.join(pubDir, rel)));
+  const thrPdfBytes = await generateSlipGajiPdfBytes([slipWithThr], INITIAL_SETTINGS, {
+    regularFont: readAsset('fonts/carlito-latin-400-normal.ttf'),
+    boldFont: readAsset('fonts/carlito-latin-700-normal.ttf'),
+    logoPng: readAsset('assets/pkwt/swapro-logo.png'),
+  });
+  const loadedThrPdf = await PDFDocument.load(thrPdfBytes);
+  assert.equal(loadedThrPdf.getPageCount(), 1);
+});
+
 
 
 

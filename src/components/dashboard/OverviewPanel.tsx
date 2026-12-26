@@ -13,6 +13,7 @@ import {
 } from '../../data/masterAdminData';
 import { WorkforceAttendanceAnalyticsSection } from './WorkforceAttendanceAnalyticsSection';
 import { LiveAttendanceLogCard } from './LiveAttendanceLogCard';
+import { useConfirm, useToast } from '../shared/FeedbackProvider';
 
 interface OverviewPanelProps {
   entities: EntityRecord[];
@@ -35,6 +36,8 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
   onApprove,
   onReject,
 }) => {
+  const confirm = useConfirm();
+  const toast = useToast();
   const activeEntities = entities.filter((e) => e.status === 'Aktif');
   const { internalUnits, clientPlacements } = splitActiveEntitiesByCategory(entities);
   const internalEmployees = internalUnits.reduce((sum, item) => sum + item.employeeCount, 0);
@@ -175,7 +178,10 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
                       <button
                         type="button"
                         data-testid={`approve-req-${apr.id}`}
-                        onClick={() => onApprove(apr.id)}
+                        onClick={() => {
+                          onApprove(apr.id);
+                          toast.success(`Pengajuan "${apr.title}" berhasil disetujui.`);
+                        }}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] transition-colors cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -186,7 +192,19 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({
                       <button
                         type="button"
                         data-testid={`reject-req-${apr.id}`}
-                        onClick={() => onReject(apr.id)}
+                        onClick={async () => {
+                          const accepted = await confirm({
+                            title: 'Apakah Anda yakin ingin menolak pengajuan ini?',
+                            message: `Usulan "${apr.title}" dari ${apr.requester} (${apr.entityName}) akan ditandai Ditolak.`,
+                            detail: 'Keputusan penolakan akan tercatat pada Log Audit.',
+                            confirmLabel: 'Ya, Tolak Pengajuan',
+                            cancelLabel: 'Batal',
+                            tone: 'danger',
+                          });
+                          if (!accepted) return;
+                          onReject(apr.id);
+                          toast.info(`Pengajuan "${apr.title}" ditolak.`);
+                        }}
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#DC3545] bg-white hover:bg-[#FEF2F2] border border-[#E2E8F0] rounded-[4px] transition-colors cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />

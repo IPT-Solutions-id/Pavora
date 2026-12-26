@@ -125,6 +125,15 @@ export async function generateSlipGajiPdfBytes(
       font: bold,
       color: darkText,
     });
+    if (slip.cutoffLabel) {
+      page.drawText(`Cut-Off: ${slip.cutoffLabel}`, {
+        x: 595.28 - marginX - 150,
+        y: y - 28,
+        size: 7.5,
+        font: regular,
+        color: mutedText,
+      });
+    }
 
     y -= 42;
     page.drawLine({
@@ -138,9 +147,9 @@ export async function generateSlipGajiPdfBytes(
     y -= 14;
     page.drawRectangle({
       x: marginX,
-      y: y - 92,
+      y: y - 106,
       width: contentWidth,
-      height: 92,
+      height: 106,
       color: softBg,
       borderColor: borderLine,
       borderWidth: 1,
@@ -161,19 +170,41 @@ export async function generateSlipGajiPdfBytes(
       });
     };
 
+    const bpjsSegLabel = slip.bpjsSegment ?? 'PU Lengkap';
+    const bpjsBearerShort =
+      slip.bpjsContributionBearer === 'Ditanggung Perusahaan' ? ' (Ditanggung Prsh)' : '';
+
     drawMeta(leftX, y - 16, 'NIK / Nama', `${slip.employeeCode} · ${slip.fullName}`);
     drawMeta(leftX, y - 32, 'Jabatan', slip.position);
     drawMeta(leftX, y - 48, 'Unit / Klien', slip.entityName);
     drawMeta(leftX, y - 64, 'Penempatan', `${slip.placementName} (${slip.regionName})`);
-    drawMeta(leftX, y - 80, 'Sumber Hitung', slip.calculationSource);
+    const basisMetaLabel =
+      slip.wageBasis === 'Harian'
+        ? `Harian (${slip.presentDaysCount ?? 0} hr)`
+        : slip.joinProrated
+          ? `Bulanan (Prorata Join)`
+          : 'Bulanan';
+    drawMeta(
+      leftX,
+      y - 80,
+      'Basis / Cut-Off',
+      `${basisMetaLabel} · ${slip.cutoffLabel || slip.periodLabel}`
+    );
+    drawMeta(leftX, y - 96, 'Sumber Hitung', slip.calculationSource);
 
     drawMeta(rightX, y - 16, 'Status Pajak / NPWP', `${slip.ptkpStatus} · ${slip.npwpNumber}`);
-    drawMeta(rightX, y - 32, 'No. BPJS Kes', slip.bpjsKesehatanNumber);
-    drawMeta(rightX, y - 48, 'No. BPJS TK', slip.bpjsKetenagakerjaanNumber);
-    drawMeta(rightX, y - 64, 'Rekening Bank', `${slip.bankName} · ${slip.bankAccountNumber}`);
-    drawMeta(rightX, y - 80, 'Status Pengesahan', slip.status === 'Disetujui' ? 'Disetujui Master Admin' : slip.status);
+    drawMeta(rightX, y - 32, 'Segmen BPJS', `${bpjsSegLabel}${bpjsBearerShort}`);
+    drawMeta(rightX, y - 48, 'No. BPJS Kes', slip.bpjsKesehatanNumber);
+    drawMeta(rightX, y - 64, 'No. BPJS TK', slip.bpjsKetenagakerjaanNumber);
+    drawMeta(rightX, y - 80, 'Rekening Bank', `${slip.bankName} · ${slip.bankAccountNumber}`);
+    drawMeta(
+      rightX,
+      y - 96,
+      'Status Pengesahan',
+      slip.status === 'Disetujui' ? 'Disetujui Master Admin' : slip.status
+    );
 
-    y -= 114;
+    y -= 124;
 
     // Two-column earnings & deductions
     const colW = (contentWidth - 16) / 2;
@@ -202,32 +233,89 @@ export async function generateSlipGajiPdfBytes(
 
     const earningsRows: Array<[string, number]> = [
       [
-        slip.settlementType === 'Final Settlement (Resign)' &&
-        typeof slip.prorataActiveDays === 'number'
-          ? `Gaji Pokok (Prorata ${slip.prorataActiveDays}/${slip.prorataTotalDays} hr)`
-          : 'Gaji Pokok',
+        slip.wageBasis === 'Harian'
+          ? `Upah Harian (${slip.presentDaysCount ?? 0} hr)`
+          : slip.settlementType === 'Final Settlement (Resign)' &&
+              typeof slip.prorataActiveDays === 'number'
+            ? `Gaji Pokok (Prorata ${slip.prorataActiveDays}/${slip.prorataTotalDays} hr)`
+            : slip.joinProrated && typeof slip.prorataActiveDays === 'number'
+              ? `Gaji Pokok (Prorata Join ${slip.prorataActiveDays}/${slip.prorataTotalDays} hr)`
+              : 'Gaji Pokok',
         slip.baseSalary,
       ],
       ['Tunjangan Tetap', slip.fixedAllowance],
       ['Tunjangan Tidak Tetap', slip.variableAllowance],
-      ['Lembur (Overtime)', slip.overtimePay],
-      ['Insentif / Bonus', slip.incentiveBonus],
-      ['Kompensasi PKWT (PP 35/2021)', slip.pkwtCompensation],
-      ['Kompensasi / THR Lainnya', slip.otherCompensation],
+      ...((slip.attendanceAllowance ?? 0) > 0
+        ? [
+            [
+              `Makan/Transp (${slip.presentDaysCount ?? 0} hr)`,
+              slip.attendanceAllowance ?? 0,
+            ] as [string, number],
+          ]
+        : []),
+      [
+        (slip.overtimeWorkdayHours ?? 0) > 0 || (slip.overtimeHolidayHours ?? 0) > 0
+          ? `Lembur (${slip.overtimeWorkdayHours ?? 0}j HK/${slip.overtimeHolidayHours ?? 0}j HL)`
+          : 'Lembur (Overtime)',
+        slip.overtimePay,
+      ],
+      [
+        slip.incentiveScheme && slip.incentiveScheme !== 'Manual'
+          ? `Insentif (${slip.incentiveScheme})`
+          : 'Insentif / Bonus',
+        slip.incentiveBonus,
+      ],
+      ...((slip.thrAmount ?? 0) > 0
+        ? [[`THR (${slip.thrEligibility ?? 'Otomatis'})`, slip.thrAmount ?? 0] as [string, number]]
+        : []),
+      [
+        slip.autoPkwtCompTriggered ? 'Komp. PKWT (Auto PP 35)' : 'Kompensasi PKWT (PP 35/2021)',
+        slip.pkwtCompensation,
+      ],
+      ['Kompensasi Lainnya', slip.otherCompensation],
     ];
 
-    const deductionRows: Array<[string, number]> = [
-      ['BPJS Kesehatan (1%)', slip.bpjsKesEmployee],
-      ['BPJS TK — JHT (2%)', slip.bpjsTkJhtEmployee],
-      ['BPJS TK — Jaminan Pensiun (1%)', slip.bpjsTkJpEmployee],
-      ['PPh 21 (TER)', slip.pph21Employee],
-      [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
-      ['Potongan Keterlambatan', slip.lateDeduction],
-      ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
-    ];
+    const isBpu = bpjsSegLabel.startsWith('BPU');
+    const isNonBpjs = bpjsSegLabel === 'Non-BPJS';
+    const deductionRows: Array<[string, number]> = isBpu
+      ? [
+          [`BPJS TK ${bpjsSegLabel}`, slip.bpjsBpuEmployee ?? 0],
+          ['BPJS Kesehatan (Mandiri / BPU)', 0],
+          ['BPJS TK — Jaminan Pensiun', 0],
+          ['PPh 21 (TER)', slip.pph21Employee],
+          [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
+          ['Potongan Keterlambatan', slip.lateDeduction],
+          ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
+        ]
+      : isNonBpjs
+        ? [
+            ['BPJS Kesehatan (Non-BPJS)', 0],
+            ['BPJS Ketenagakerjaan (Non-BPJS)', 0],
+            ['BPJS TK — Jaminan Pensiun', 0],
+            ['PPh 21 (TER)', slip.pph21Employee],
+            [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
+            ['Potongan Keterlambatan', slip.lateDeduction],
+            ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
+          ]
+        : [
+            ['BPJS Kesehatan (1%)', slip.bpjsKesEmployee],
+            ['BPJS TK — JHT (2%)', slip.bpjsTkJhtEmployee],
+            [
+              bpjsSegLabel === 'PU Tanpa JP'
+                ? 'BPJS TK — JP (Tidak Ikut)'
+                : 'BPJS TK — Jaminan Pensiun (1%)',
+              slip.bpjsTkJpEmployee,
+            ],
+            ['PPh 21 (TER)', slip.pph21Employee],
+            [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
+            ['Potongan Keterlambatan', slip.lateDeduction],
+            ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
+          ];
 
+    const maxRowCount = Math.max(earningsRows.length, deductionRows.length);
+    const rowStep = maxRowCount > 7 ? 20 : 22;
     let rowY = y - 36;
-    for (let i = 0; i < Math.max(earningsRows.length, deductionRows.length); i++) {
+    for (let i = 0; i < maxRowCount; i++) {
       const eRow = earningsRows[i];
       if (eRow) {
         page.drawText(eRow[0], { x: col1X + 4, y: rowY, size: 8.5, font: regular, color: darkText });
@@ -262,7 +350,7 @@ export async function generateSlipGajiPdfBytes(
         thickness: 0.5,
         color: borderLine,
       });
-      rowY -= 22;
+      rowY -= rowStep;
     }
 
     // Subtotals
@@ -342,19 +430,27 @@ export async function generateSlipGajiPdfBytes(
       borderColor: borderLine,
       borderWidth: 1,
     });
-    page.drawText('C. KONTRIBUSI DITANGGUNG PERUSAHAAN (TIDAK MEMOTONG THP)', {
-      x: marginX + 12,
-      y: y - 16,
-      size: 8.5,
-      font: bold,
-      color: navy,
-    });
     page.drawText(
-      `BPJS Kesehatan 4%: ${formatRupiahDot(slip.bpjsKesCompany)}  |  JHT 3,7%: ${formatRupiahDot(slip.bpjsTkJhtCompany)}  |  JP 2%: ${formatRupiahDot(slip.bpjsTkJpCompany)}`,
+      `C. KONTRIBUSI DITANGGUNG PERUSAHAAN — SEGMEN ${bpjsSegLabel.toUpperCase()}`,
+      {
+        x: marginX + 12,
+        y: y - 16,
+        size: 8.5,
+        font: bold,
+        color: navy,
+      }
+    );
+    const jkkPct = ((slip.jkkRiskRate ?? 0.0024) * 100).toFixed(2).replace('.', ',');
+    page.drawText(
+      isBpu
+        ? `BPJS TK ${bpjsSegLabel} (Subsidi Perusahaan): ${formatRupiahDot(slip.bpjsBpuCompany ?? 0)}  |  Penanggung: ${slip.bpjsContributionBearer ?? 'Karyawan & Perusahaan'}`
+        : `BPJS Kes: ${formatRupiahDot(slip.bpjsKesCompany)}  |  JHT: ${formatRupiahDot(slip.bpjsTkJhtCompany)}  |  JP: ${formatRupiahDot(slip.bpjsTkJpCompany)}`,
       { x: marginX + 12, y: y - 34, size: 8, font: regular, color: darkText }
     );
     page.drawText(
-      `JKK: ${formatRupiahDot(slip.bpjsTkJkkCompany)}  |  JKM: ${formatRupiahDot(slip.bpjsTkJkmCompany)}  |  Subsidi PPh 21: ${formatRupiahDot(slip.pph21CompanySubsidy)}  |  Total Biaya Perusahaan: ${formatRupiahDot(slip.totalCompanyCost)}`,
+      isBpu
+        ? `Subsidi PPh 21: ${formatRupiahDot(slip.pph21CompanySubsidy)}  |  Total Biaya Perusahaan: ${formatRupiahDot(slip.totalCompanyCost)}`
+        : `JKK (${jkkPct}%): ${formatRupiahDot(slip.bpjsTkJkkCompany)}  |  JKM: ${formatRupiahDot(slip.bpjsTkJkmCompany)}  |  Subsidi PPh 21: ${formatRupiahDot(slip.pph21CompanySubsidy)}  |  Total Biaya Prsh: ${formatRupiahDot(slip.totalCompanyCost)}`,
       { x: marginX + 12, y: y - 49, size: 8, font: regular, color: darkText }
     );
 

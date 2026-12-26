@@ -1,11 +1,24 @@
 import * as XLSX from 'xlsx';
 import type {
   AttendanceLogRecord,
+  BpjsContributionBearer,
+  BpjsSegmentType,
   EmployeeRecord,
   EntityRecord,
+  IncentiveSchemeType,
   LeaveAbsenceRecord,
+  ThrEligibilityType,
+  WageBasisType,
 } from '../data/masterAdminData';
 import { formatRupiahDot } from './pkwtDocument';
+
+export type {
+  BpjsContributionBearer,
+  BpjsSegmentType,
+  IncentiveSchemeType,
+  ThrEligibilityType,
+  WageBasisType,
+};
 
 export type PtkpStatus = 'TK/0' | 'TK/1' | 'TK/2' | 'TK/3' | 'K/0' | 'K/1' | 'K/2' | 'K/3';
 
@@ -32,6 +45,129 @@ export interface RegionalWageTier {
   isCustom?: boolean;
 }
 
+export interface JkkRiskTierOption {
+  id: string;
+  label: string;
+  rate: number;
+  description: string;
+}
+
+export const JKK_RISK_TIERS: JkkRiskTierOption[] = [
+  {
+    id: 'jkk-1',
+    label: 'Sangat Rendah (0,24%)',
+    rate: 0.0024,
+    description: 'Administrasi, back-office, keuangan & perbankan',
+  },
+  {
+    id: 'jkk-2',
+    label: 'Rendah (0,54%)',
+    rate: 0.0054,
+    description: 'Sales lapangan ringan, SPG/SPB, kurir dokumen',
+  },
+  {
+    id: 'jkk-3',
+    label: 'Sedang (0,89%)',
+    rate: 0.0089,
+    description: 'Gudang logistik, teknisi perawatan, manufaktur ringan',
+  },
+  {
+    id: 'jkk-4',
+    label: 'Tinggi (1,27%)',
+    rate: 0.0127,
+    description: 'Driver armada berat, operasional lapangan risiko tinggi',
+  },
+  {
+    id: 'jkk-5',
+    label: 'Sangat Tinggi (1,74%)',
+    rate: 0.0174,
+    description: 'Konstruksi, pertambangan & proyek berisiko tinggi',
+  },
+];
+
+export const BPJS_SEGMENT_OPTIONS: Array<{
+  value: BpjsSegmentType;
+  label: string;
+  summary: string;
+}> = [
+  {
+    value: 'PU Lengkap',
+    label: 'PU Lengkap (Kes + JHT + JP + JKK + JKM)',
+    summary: 'Penerima Upah penuh: BPJS Kes 1%/4%, JHT 2%/3,7%, JP 1%/2%, JKK & JKM',
+  },
+  {
+    value: 'PU Tanpa JP',
+    label: 'PU Tanpa JP (Kes + JHT + JKK + JKM)',
+    summary: 'Penerima Upah tanpa Jaminan Pensiun (JP = Rp 0)',
+  },
+  {
+    value: 'BPU JKK + JKM',
+    label: 'BPU — JKK + JKM (Flat Rp 16.800/bln)',
+    summary: 'Bukan Penerima Upah / Mitra lepas: iuran flat JKK + JKM',
+  },
+  {
+    value: 'BPU JKK + JKM + JHT',
+    label: 'BPU — JKK + JKM + JHT (Flat Rp 36.800/bln)',
+    summary: 'Bukan Penerima Upah / Mitra lepas termasuk tabungan JHT flat',
+  },
+  {
+    value: 'Non-BPJS',
+    label: 'Non-BPJS (Rp 0)',
+    summary: 'Belum terdaftar / dikecualikan dari potongan BPJS periode ini',
+  },
+];
+
+export interface IncentiveTierRule {
+  id: string;
+  label: string;
+  minPct: number;
+  bonus: number;
+}
+
+export const DEFAULT_INCENTIVE_TIERS: IncentiveTierRule[] = [
+  { id: 'tier-gold', label: 'Tier A (>= 120% Target)', minPct: 120, bonus: 1750000 },
+  { id: 'tier-silver', label: 'Tier B (100–119% Target)', minPct: 100, bonus: 1000000 },
+  { id: 'tier-bronze', label: 'Tier C (80–99% Target)', minPct: 80, bonus: 500000 },
+];
+
+export interface ClientPayrollRule {
+  entityName: string;
+  cutoffMode: 'calendar' | 'custom';
+  cutoffStartDay: number;
+  cutoffEndDay: number;
+  paydayDay: number;
+  paydayNextMonth?: boolean;
+  workingDaysPerMonth: number;
+  defaultBpjsSegment: BpjsSegmentType;
+  defaultBpjsBearer: BpjsContributionBearer;
+  jkkRiskRate: number;
+  bpuJkkJkmFee: number;
+  bpuFullFee: number;
+  defaultWageBasis?: WageBasisType;
+  defaultDailyRate?: number;
+  dailyMealTransportRate?: number;
+  defaultThrEligibility?: ThrEligibilityType;
+  thrPolicyFixedAmount?: number;
+  incentiveScheme?: IncentiveSchemeType;
+  attendanceBonusAmount?: number;
+  attendanceBonusMaxLateCount?: number;
+  attendanceBonusRequireZeroAlpha?: boolean;
+  incentiveUnitRate?: number;
+  incentiveTiers?: IncentiveTierRule[];
+}
+
+export interface PayrollCutoffWindow {
+  period: string;
+  startIso: string;
+  endIso: string;
+  label: string;
+  shortLabel: string;
+  paydayIso: string;
+  paydayLabel: string;
+  cutoffMode: 'calendar' | 'custom';
+  workingDaysPerMonth: number;
+}
+
 export interface PayrollTariffConfig {
   bpjsKesEmpRate: number;
   bpjsKesCompRate: number;
@@ -50,6 +186,7 @@ export interface PayrollTariffConfig {
   pph21Enabled: boolean;
   pph21Scheme: 'Gross' | 'Nett (Ditanggung Perusahaan)';
   regionalTiers: RegionalWageTier[];
+  clientRules?: ClientPayrollRule[];
 }
 
 export interface BaseSalaryResolution {
@@ -63,16 +200,31 @@ export interface BaseSalaryResolution {
 export interface PayrollSlipEditableInput {
   baseSalaryOverride?: number;
   prorataDaysOverride?: number;
+  wageBasisOverride?: WageBasisType;
+  dailyRateOverride?: number;
+  presentDaysOverride?: number;
   fixedAllowance?: number;
   variableAllowance?: number;
+  attendanceAllowanceOverride?: number;
   overtimePay?: number;
+  overtimeWorkdayHours?: number;
+  overtimeHolidayHours?: number;
   incentiveBonus?: number;
+  incentiveSchemeOverride?: IncentiveSchemeType;
+  incentiveUnits?: number;
+  incentiveAchievementPct?: number;
+  thrAmountOverride?: number;
+  thrEligibilityOverride?: ThrEligibilityType;
+  includeThrOverride?: boolean;
   pkwtCompensation?: number;
   otherCompensation?: number;
   loanKasbonDeduction?: number;
   otherDeduction?: number;
   alphaDaysOverride?: number;
   lateMinutesOverride?: number;
+  bpjsSegmentOverride?: BpjsSegmentType;
+  bpjsBearerOverride?: BpjsContributionBearer;
+  bpjsBpuFeeOverride?: number;
   notes?: string;
 }
 
@@ -109,6 +261,23 @@ export interface PayrollSlipRecord {
   prorataActiveDays?: number;
   prorataTotalDays?: number;
   fullBaseSalary?: number;
+  // Pay Group & Automation Metadata
+  wageBasis?: WageBasisType;
+  dailyRate?: number;
+  presentDaysCount?: number;
+  lateCount?: number;
+  joinProrated?: boolean;
+  attendanceAllowance?: number;
+  thrEligibility?: ThrEligibilityType;
+  thrAmount?: number;
+  includeThr?: boolean;
+  incentiveScheme?: IncentiveSchemeType;
+  incentiveUnits?: number;
+  incentiveAchievementPct?: number;
+  overtimeWorkdayHours?: number;
+  overtimeHolidayHours?: number;
+  overtimeHourlyRate?: number;
+  autoPkwtCompTriggered?: boolean;
   // Earnings & Compensation
   baseSalary: number;
   fixedAllowance: number;
@@ -122,6 +291,7 @@ export interface PayrollSlipRecord {
   bpjsKesEmployee: number;
   bpjsTkJhtEmployee: number;
   bpjsTkJpEmployee: number;
+  bpjsBpuEmployee?: number;
   pph21Employee: number;
   alphaDaysCount: number;
   alphaDeduction: number;
@@ -136,8 +306,17 @@ export interface PayrollSlipRecord {
   bpjsTkJpCompany: number;
   bpjsTkJkkCompany: number;
   bpjsTkJkmCompany: number;
+  bpjsBpuCompany?: number;
   pph21CompanySubsidy: number;
   totalCompanyCost: number;
+  // Cut-Off & BPJS Policy Metadata
+  cutoffStartIso?: string;
+  cutoffEndIso?: string;
+  cutoffLabel?: string;
+  paydayLabel?: string;
+  bpjsSegment?: BpjsSegmentType;
+  bpjsContributionBearer?: BpjsContributionBearer;
+  jkkRiskRate?: number;
   // Net
   takeHomePay: number;
   // Status & Lock
@@ -149,9 +328,30 @@ export interface PayrollSlipRecord {
   approvedAt?: string;
 }
 
+export interface PayrollAnomalyItem {
+  id: string;
+  severity: 'critical' | 'warning';
+  category:
+    | 'rekening-ganda'
+    | 'rekening-kosong'
+    | 'bawah-umr'
+    | 'selisih-thp'
+    | 'potongan-ekstrem'
+    | 'harian-nol-hadir';
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  entityName: string;
+  title: string;
+  detail: string;
+}
+
 export interface PayrollPeriodRun {
+  runKey?: string; // `${period}::${entityScope || 'Semua'}`
   period: string;
   periodLabel: string;
+  entityScope?: string; // 'Semua' or specific entityName
+  cutoffSummary?: string;
   status: PayrollRunStatus;
   locked: boolean;
   submittedBy?: string;
@@ -238,6 +438,134 @@ export const INITIAL_REGIONAL_WAGE_TIERS: RegionalWageTier[] = [
   },
 ];
 
+export const INITIAL_CLIENT_PAYROLL_RULES: ClientPayrollRule[] = [
+  {
+    entityName: 'Kantor Pusat Operasional',
+    cutoffMode: 'custom',
+    cutoffStartDay: 21,
+    cutoffEndDay: 20,
+    paydayDay: 25,
+    paydayNextMonth: false,
+    workingDaysPerMonth: 22,
+    defaultBpjsSegment: 'PU Lengkap',
+    defaultBpjsBearer: 'Karyawan & Perusahaan',
+    jkkRiskRate: 0.0024,
+    bpuJkkJkmFee: 16800,
+    bpuFullFee: 36800,
+    defaultWageBasis: 'Bulanan',
+    defaultDailyRate: 0,
+    dailyMealTransportRate: 0,
+    defaultThrEligibility: 'Otomatis',
+    thrPolicyFixedAmount: 0,
+    incentiveScheme: 'Manual',
+    attendanceBonusAmount: 0,
+    attendanceBonusMaxLateCount: 0,
+    attendanceBonusRequireZeroAlpha: true,
+    incentiveUnitRate: 0,
+    incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+  },
+  {
+    entityName: 'Pusat Rekrutmen & Pelatihan',
+    cutoffMode: 'custom',
+    cutoffStartDay: 21,
+    cutoffEndDay: 20,
+    paydayDay: 25,
+    paydayNextMonth: false,
+    workingDaysPerMonth: 22,
+    defaultBpjsSegment: 'PU Lengkap',
+    defaultBpjsBearer: 'Karyawan & Perusahaan',
+    jkkRiskRate: 0.0024,
+    bpuJkkJkmFee: 16800,
+    bpuFullFee: 36800,
+    defaultWageBasis: 'Bulanan',
+    defaultDailyRate: 0,
+    dailyMealTransportRate: 0,
+    defaultThrEligibility: 'Otomatis',
+    thrPolicyFixedAmount: 0,
+    incentiveScheme: 'Manual',
+    attendanceBonusAmount: 0,
+    attendanceBonusMaxLateCount: 0,
+    attendanceBonusRequireZeroAlpha: true,
+    incentiveUnitRate: 0,
+    incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+  },
+  {
+    entityName: 'Adira Finance — Penempatan Regional',
+    cutoffMode: 'custom',
+    cutoffStartDay: 21,
+    cutoffEndDay: 20,
+    paydayDay: 25,
+    paydayNextMonth: false,
+    workingDaysPerMonth: 22,
+    defaultBpjsSegment: 'PU Lengkap',
+    defaultBpjsBearer: 'Karyawan & Perusahaan',
+    jkkRiskRate: 0.0054,
+    bpuJkkJkmFee: 16800,
+    bpuFullFee: 36800,
+    defaultWageBasis: 'Bulanan',
+    defaultDailyRate: 0,
+    dailyMealTransportRate: 0,
+    defaultThrEligibility: 'Otomatis',
+    thrPolicyFixedAmount: 0,
+    incentiveScheme: 'Manual',
+    attendanceBonusAmount: 0,
+    attendanceBonusMaxLateCount: 0,
+    attendanceBonusRequireZeroAlpha: true,
+    incentiveUnitRate: 0,
+    incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+  },
+  {
+    entityName: 'BAF — Layanan Operasional Cabang',
+    cutoffMode: 'custom',
+    cutoffStartDay: 26,
+    cutoffEndDay: 25,
+    paydayDay: 1,
+    paydayNextMonth: true,
+    workingDaysPerMonth: 22,
+    defaultBpjsSegment: 'PU Lengkap',
+    defaultBpjsBearer: 'Karyawan & Perusahaan',
+    jkkRiskRate: 0.0024,
+    bpuJkkJkmFee: 16800,
+    bpuFullFee: 36800,
+    defaultWageBasis: 'Bulanan',
+    defaultDailyRate: 0,
+    dailyMealTransportRate: 0,
+    defaultThrEligibility: 'Otomatis',
+    thrPolicyFixedAmount: 0,
+    incentiveScheme: 'Manual',
+    attendanceBonusAmount: 0,
+    attendanceBonusMaxLateCount: 0,
+    attendanceBonusRequireZeroAlpha: true,
+    incentiveUnitRate: 0,
+    incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+  },
+  {
+    entityName: 'FIFGROUP — Area Jawa Timur',
+    cutoffMode: 'calendar',
+    cutoffStartDay: 1,
+    cutoffEndDay: 31,
+    paydayDay: 30,
+    paydayNextMonth: false,
+    workingDaysPerMonth: 22,
+    defaultBpjsSegment: 'PU Lengkap',
+    defaultBpjsBearer: 'Karyawan & Perusahaan',
+    jkkRiskRate: 0.0054,
+    bpuJkkJkmFee: 16800,
+    bpuFullFee: 36800,
+    defaultWageBasis: 'Bulanan',
+    defaultDailyRate: 0,
+    dailyMealTransportRate: 0,
+    defaultThrEligibility: 'Otomatis',
+    thrPolicyFixedAmount: 0,
+    incentiveScheme: 'Manual',
+    attendanceBonusAmount: 0,
+    attendanceBonusMaxLateCount: 0,
+    attendanceBonusRequireZeroAlpha: true,
+    incentiveUnitRate: 0,
+    incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+  },
+];
+
 export const INITIAL_PAYROLL_TARIFFS: PayrollTariffConfig = {
   bpjsKesEmpRate: 0.01,
   bpjsKesCompRate: 0.04,
@@ -256,6 +584,7 @@ export const INITIAL_PAYROLL_TARIFFS: PayrollTariffConfig = {
   pph21Enabled: true,
   pph21Scheme: 'Gross',
   regionalTiers: INITIAL_REGIONAL_WAGE_TIERS,
+  clientRules: INITIAL_CLIENT_PAYROLL_RULES,
 };
 
 const MONTH_NAMES_ID = [
@@ -273,6 +602,61 @@ const MONTH_NAMES_ID = [
   'Desember',
 ];
 
+const SHORT_MONTH_NAMES_ID = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agt',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];
+
+const MONTH_TOKEN_MAP: Record<string, number> = {
+  jan: 1,
+  januari: 1,
+  january: 1,
+  feb: 2,
+  februari: 2,
+  february: 2,
+  mar: 3,
+  maret: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  mei: 5,
+  may: 5,
+  jun: 6,
+  juni: 6,
+  june: 6,
+  jul: 7,
+  juli: 7,
+  july: 7,
+  agt: 8,
+  agu: 8,
+  agustus: 8,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  okt: 10,
+  oktober: 10,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  des: 12,
+  desember: 12,
+  dec: 12,
+  december: 12,
+};
+
 export function formatPayrollPeriodLabel(period: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
   if (!match) return period;
@@ -283,6 +667,177 @@ export function formatPayrollPeriodLabel(period: string): string {
 
 export function buildSlipUniqueKey(period: string, employeeId: string): string {
   return `${period.trim()}::${employeeId.trim()}`;
+}
+
+export function buildPayrollRunKey(period: string, entityScope?: string): string {
+  const normalizedScope =
+    !entityScope || entityScope.trim() === '' || entityScope.trim() === 'Semua'
+      ? 'Semua'
+      : entityScope.trim();
+  return `${period.trim()}::${normalizedScope}`;
+}
+
+export function resolveClientPayrollRule(
+  entityName: string,
+  tariffs: PayrollTariffConfig
+): ClientPayrollRule {
+  const rules =
+    tariffs.clientRules && tariffs.clientRules.length > 0
+      ? tariffs.clientRules
+      : INITIAL_CLIENT_PAYROLL_RULES;
+  const normalizedTarget = entityName.trim().toLowerCase();
+  const matched = rules.find(
+    (rule) => rule.entityName.trim().toLowerCase() === normalizedTarget
+  );
+  if (matched) {
+    return {
+      defaultWageBasis: 'Bulanan',
+      defaultDailyRate: 0,
+      dailyMealTransportRate: 0,
+      defaultThrEligibility: 'Otomatis',
+      thrPolicyFixedAmount: 0,
+      incentiveScheme: 'Manual',
+      attendanceBonusAmount: 0,
+      attendanceBonusMaxLateCount: 0,
+      attendanceBonusRequireZeroAlpha: true,
+      incentiveUnitRate: 0,
+      incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+      ...matched,
+    };
+  }
+  return {
+    entityName: entityName || 'Semua Unit',
+    cutoffMode: 'custom',
+    cutoffStartDay: 21,
+    cutoffEndDay: 20,
+    paydayDay: 25,
+    paydayNextMonth: false,
+    workingDaysPerMonth: tariffs.workingDaysPerMonth || 22,
+    defaultBpjsSegment: 'PU Lengkap',
+    defaultBpjsBearer: 'Karyawan & Perusahaan',
+    jkkRiskRate: tariffs.bpjsJkkCompRate || 0.0024,
+    bpuJkkJkmFee: 16800,
+    bpuFullFee: 36800,
+    defaultWageBasis: 'Bulanan',
+    defaultDailyRate: 0,
+    dailyMealTransportRate: 0,
+    defaultThrEligibility: 'Otomatis',
+    thrPolicyFixedAmount: 0,
+    incentiveScheme: 'Manual',
+    attendanceBonusAmount: 0,
+    attendanceBonusMaxLateCount: 0,
+    attendanceBonusRequireZeroAlpha: true,
+    incentiveUnitRate: 0,
+    incentiveTiers: DEFAULT_INCENTIVE_TIERS,
+  };
+}
+
+function pad2(n: number): string {
+  return String(Math.max(1, Math.floor(n))).padStart(2, '0');
+}
+
+function daysInYearMonth(year: number, month1To12: number): number {
+  return new Date(year, month1To12, 0).getDate();
+}
+
+function formatIsoToShortIndo(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  const monthName = SHORT_MONTH_NAMES_ID[Number(m[2]) - 1] ?? m[2];
+  return `${Number(m[3])} ${monthName} ${m[1]}`;
+}
+
+export function resolvePayrollCutoffWindow(
+  period: string,
+  rule: ClientPayrollRule
+): PayrollCutoffWindow {
+  const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const month = match ? Number(match[2]) : now.getMonth() + 1;
+
+  const currMonthDays = daysInYearMonth(year, month);
+  let startYear = year;
+  let startMonth = month;
+  let startDay = 1;
+  let endYear = year;
+  let endMonth = month;
+  let endDay = currMonthDays;
+
+  if (rule.cutoffMode === 'custom') {
+    const safeStart = Math.min(31, Math.max(1, Math.round(rule.cutoffStartDay || 21)));
+    const safeEnd = Math.min(31, Math.max(1, Math.round(rule.cutoffEndDay || 20)));
+    if (safeStart > safeEnd) {
+      // Spans previous month -> current month (e.g. 21 Okt - 20 Nov or 26 Okt - 25 Nov)
+      startMonth = month === 1 ? 12 : month - 1;
+      startYear = month === 1 ? year - 1 : year;
+      startDay = Math.min(safeStart, daysInYearMonth(startYear, startMonth));
+      endDay = Math.min(safeEnd, currMonthDays);
+    } else {
+      startDay = Math.min(safeStart, currMonthDays);
+      endDay = Math.min(safeEnd, currMonthDays);
+    }
+  }
+
+  const startIso = `${startYear}-${pad2(startMonth)}-${pad2(startDay)}`;
+  const endIso = `${endYear}-${pad2(endMonth)}-${pad2(endDay)}`;
+
+  let paydayYear = year;
+  let paydayMonth = month;
+  if (rule.paydayNextMonth) {
+    paydayMonth = month === 12 ? 1 : month + 1;
+    paydayYear = month === 12 ? year + 1 : year;
+  }
+  const safePayday = Math.min(
+    Math.max(1, Math.round(rule.paydayDay || 25)),
+    daysInYearMonth(paydayYear, paydayMonth)
+  );
+  const paydayIso = `${paydayYear}-${pad2(paydayMonth)}-${pad2(safePayday)}`;
+
+  const startShort = `${startDay} ${SHORT_MONTH_NAMES_ID[startMonth - 1] ?? startMonth}`;
+  const endShort = formatIsoToShortIndo(endIso);
+  const label = `${startShort} – ${endShort}`;
+  const shortLabel =
+    rule.cutoffMode === 'calendar'
+      ? `Kalender (1–${currMonthDays} ${SHORT_MONTH_NAMES_ID[month - 1]})`
+      : `Cut-Off ${rule.cutoffStartDay}–${rule.cutoffEndDay}`;
+
+  return {
+    period,
+    startIso,
+    endIso,
+    label,
+    shortLabel,
+    paydayIso,
+    paydayLabel: `Gajian ${formatIsoToShortIndo(paydayIso)}`,
+    cutoffMode: rule.cutoffMode,
+    workingDaysPerMonth: Math.max(1, Math.round(rule.workingDaysPerMonth || 22)),
+  };
+}
+
+export function parseFlexibleLogDateIso(rawDate?: string): string | null {
+  if (!rawDate) return null;
+  const trimmed = rawDate.trim();
+  if (!trimmed) return null;
+
+  // ISO format YYYY-MM-DD (also matches start of range or ISO timestamp)
+  const isoMatch = /(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  }
+
+  // Indonesian / English date format e.g. "12 Nov 2026" or "05 Oktober 2026 – 06 Oktober 2026"
+  const textMatch = /(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/.exec(trimmed);
+  if (textMatch) {
+    const day = Number(textMatch[1]);
+    const monthNum = MONTH_TOKEN_MAP[textMatch[2].toLowerCase()];
+    const year = Number(textMatch[3]);
+    if (monthNum && day >= 1 && day <= 31) {
+      return `${year}-${pad2(monthNum)}-${pad2(day)}`;
+    }
+  }
+
+  return null;
 }
 
 export function derivePtkpFromEmployee(emp: Pick<EmployeeRecord, 'maritalStatus' | 'familyMembers' | 'ptkpStatus'>): PtkpStatus {
@@ -575,31 +1130,409 @@ export function calculatePkwtCompensationAmount(
   return { eligible: true, tenureMonths, amount };
 }
 
+function isDateWithinCutoffWindow(
+  rawDate: string | undefined,
+  cutoffWindow?: PayrollCutoffWindow
+): boolean {
+  if (!cutoffWindow) return true;
+  const parsedIso = parseFlexibleLogDateIso(rawDate);
+  if (!parsedIso) return true; // Keep synthetic/un-dated records compatible
+  return parsedIso >= cutoffWindow.startIso && parsedIso <= cutoffWindow.endIso;
+}
+
 export function summarizeEmployeeAttendanceForPayroll(
   emp: EmployeeRecord,
   attendanceLogs: AttendanceLogRecord[],
-  leaveAbsences: LeaveAbsenceRecord[]
-): { alphaDays: number; lateMinutes: number } {
+  leaveAbsences: LeaveAbsenceRecord[],
+  cutoffWindow?: PayrollCutoffWindow
+): { alphaDays: number; lateMinutes: number; presentDays: number; lateCount: number } {
   const alphaFromLeaves = leaveAbsences
     .filter(
       (l) =>
         l.employeeCode === emp.employeeCode &&
-        (l.status === 'Alpha' || l.type === 'Alpha / Tanpa Keterangan')
+        (l.status === 'Alpha' || l.type === 'Alpha / Tanpa Keterangan') &&
+        isDateWithinCutoffWindow(l.startDate || l.dateRange, cutoffWindow)
     )
     .reduce((sum, l) => sum + Math.max(1, l.daysCount || 1), 0);
 
-  const alphaFromLogs = attendanceLogs.filter(
-    (log) => log.employeeCode === emp.employeeCode && log.status === 'Alpha'
+  const logsInWindow = attendanceLogs.filter(
+    (log) =>
+      log.employeeCode === emp.employeeCode &&
+      isDateWithinCutoffWindow(log.dateLabel, cutoffWindow)
+  );
+
+  const alphaFromLogs = logsInWindow.filter((log) => log.status === 'Alpha').length;
+  const presentDays = logsInWindow.filter(
+    (log) => log.status === 'Hadir' || log.status === 'Telat'
+  ).length;
+  const lateCount = logsInWindow.filter(
+    (log) => log.status === 'Telat' || (log.lateMinutes || 0) > 0
   ).length;
 
-  const lateMinutes = attendanceLogs
-    .filter((log) => log.employeeCode === emp.employeeCode)
-    .reduce((sum, log) => sum + Math.max(0, log.lateMinutes || 0), 0);
+  const lateMinutes = logsInWindow.reduce((sum, log) => sum + Math.max(0, log.lateMinutes || 0), 0);
 
   return {
     alphaDays: Math.max(alphaFromLeaves, alphaFromLogs),
     lateMinutes,
+    presentDays,
+    lateCount,
   };
+}
+
+function countWeekdaysInIsoRange(startIso: string, endIso: string): number {
+  const s = new Date(`${startIso}T00:00:00`);
+  const e = new Date(`${endIso}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 0;
+  let count = 0;
+  const cursor = new Date(s);
+  while (cursor <= e) {
+    const day = cursor.getDay();
+    if (day >= 1 && day <= 5) count += 1;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return count;
+}
+
+export function calculateJoinProrataRatio(params: {
+  cutoffStartIso: string;
+  cutoffEndIso: string;
+  joinDate: string | undefined;
+  fullBaseSalary: number;
+}): {
+  isJoinProrated: boolean;
+  activeDays: number;
+  totalDays: number;
+  proratedBaseSalary: number;
+} {
+  const { cutoffStartIso, cutoffEndIso, joinDate, fullBaseSalary } = params;
+  const safeBase = Math.max(0, Math.round(fullBaseSalary));
+  const cleanJoin = joinDate?.trim() ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanJoin)) {
+    return { isJoinProrated: false, activeDays: 0, totalDays: 0, proratedBaseSalary: safeBase };
+  }
+  if (!(cleanJoin > cutoffStartIso && cleanJoin <= cutoffEndIso)) {
+    return { isJoinProrated: false, activeDays: 0, totalDays: 0, proratedBaseSalary: safeBase };
+  }
+  const totalDays = Math.max(1, countWeekdaysInIsoRange(cutoffStartIso, cutoffEndIso));
+  const activeDays = Math.max(1, Math.min(totalDays, countWeekdaysInIsoRange(cleanJoin, cutoffEndIso)));
+  if (activeDays >= totalDays) {
+    return { isJoinProrated: false, activeDays: totalDays, totalDays, proratedBaseSalary: safeBase };
+  }
+  return {
+    isJoinProrated: true,
+    activeDays,
+    totalDays,
+    proratedBaseSalary: Math.round(safeBase * (activeDays / totalDays)),
+  };
+}
+
+/**
+ * Official PP No. 35 Tahun 2021 Overtime Calculator:
+ * Hourly rate = 1/173 * Monthly Wage.
+ * Workday: 1st hr = 1.5x, next hrs = 2x.
+ * Holiday: 1-8 hrs = 2x, 9th hr = 3x, 10+ hrs = 4x.
+ */
+export function calculateOvertimePayPp35(
+  monthlyWage: number,
+  workdayHours = 0,
+  holidayHours = 0
+): {
+  hourlyRate: number;
+  workdayHours: number;
+  holidayHours: number;
+  workdayMultiplierHours: number;
+  holidayMultiplierHours: number;
+  overtimePay: number;
+} {
+  const safeMonthly = Math.max(0, Math.round(monthlyWage));
+  const hourlyRate = Math.round(safeMonthly / 173);
+  const cleanWorkday = Math.max(0, Number(workdayHours) || 0);
+  const cleanHoliday = Math.max(0, Number(holidayHours) || 0);
+
+  const workdayFirst = Math.min(1, cleanWorkday);
+  const workdayRest = Math.max(0, cleanWorkday - 1);
+  const workdayMultiplierHours = workdayFirst * 1.5 + workdayRest * 2;
+
+  const holidayTier1 = Math.min(8, cleanHoliday);
+  const holidayTier2 = Math.max(0, Math.min(1, cleanHoliday - 8));
+  const holidayTier3 = Math.max(0, cleanHoliday - 9);
+  const holidayMultiplierHours = holidayTier1 * 2 + holidayTier2 * 3 + holidayTier3 * 4;
+
+  const overtimePay = Math.round(
+    (workdayMultiplierHours + holidayMultiplierHours) * hourlyRate
+  );
+
+  return {
+    hourlyRate,
+    workdayHours: cleanWorkday,
+    holidayHours: cleanHoliday,
+    workdayMultiplierHours,
+    holidayMultiplierHours,
+    overtimePay,
+  };
+}
+
+export function calculateMonthsOfService(joinDate: string | undefined, refDateIso: string): number {
+  const cleanJoin = joinDate?.trim() ?? '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanJoin) || !/^\d{4}-\d{2}-\d{2}$/.test(refDateIso)) {
+    return 0;
+  }
+  const start = new Date(`${cleanJoin}T00:00:00`);
+  const end = new Date(`${refDateIso}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+  // Add 1 day so Dec 1 -> Nov 30 counts as full 12 calendar months
+  const endInc = new Date(end.getTime() + 86400000);
+  const months =
+    (endInc.getFullYear() - start.getFullYear()) * 12 +
+    (endInc.getMonth() - start.getMonth()) +
+    (endInc.getDate() >= start.getDate() ? 0 : -1);
+  return Math.max(0, months);
+}
+
+/**
+ * Permenaker No. 6 Tahun 2016 THR Calculator:
+ * >= 12 months -> 1x monthly wage; 1-11 months -> (months/12) * monthly wage; < 1 month -> 0.
+ * Respects 'Tidak Dapat' & 'Kebijakan Tetap' overrides.
+ */
+export function calculateThrAmount(params: {
+  joinDate?: string;
+  period: string;
+  monthlyWageBase: number;
+  eligibility: ThrEligibilityType;
+  policyFixedAmount?: number;
+}): {
+  eligible: boolean;
+  tenureMonths: number;
+  amount: number;
+  reason: string;
+} {
+  const { joinDate, period, monthlyWageBase, eligibility, policyFixedAmount = 0 } = params;
+  const periodMatch = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  const now = new Date();
+  const year = periodMatch ? Number(periodMatch[1]) : now.getFullYear();
+  const month = periodMatch ? Number(periodMatch[2]) : now.getMonth() + 1;
+  const refIso = `${year}-${pad2(month)}-${pad2(daysInYearMonth(year, month))}`;
+  const tenureMonths = calculateMonthsOfService(joinDate, refIso);
+
+  if (eligibility === 'Tidak Dapat') {
+    return {
+      eligible: false,
+      tenureMonths,
+      amount: 0,
+      reason: 'Dikecualikan (Tidak Dapat THR)',
+    };
+  }
+  if (eligibility === 'Kebijakan Tetap') {
+    const fixed = Math.max(0, Math.round(policyFixedAmount));
+    return {
+      eligible: fixed > 0,
+      tenureMonths,
+      amount: fixed,
+      reason: 'Nominal Kebijakan Klien',
+    };
+  }
+  if (tenureMonths < 1) {
+    return {
+      eligible: false,
+      tenureMonths,
+      amount: 0,
+      reason: 'Masa kerja < 1 bulan',
+    };
+  }
+  const safeWage = Math.max(0, Math.round(monthlyWageBase));
+  if (tenureMonths >= 12) {
+    return {
+      eligible: true,
+      tenureMonths,
+      amount: safeWage,
+      reason: `THR Penuh (${tenureMonths} bln kerja)`,
+    };
+  }
+  return {
+    eligible: true,
+    tenureMonths,
+    amount: Math.round((tenureMonths / 12) * safeWage),
+    reason: `THR Prorata ${tenureMonths}/12 bulan`,
+  };
+}
+
+export function calculateIncentiveByScheme(params: {
+  scheme: IncentiveSchemeType;
+  manualAmount?: number;
+  alphaDays: number;
+  lateCount: number;
+  attendanceBonusAmount?: number;
+  attendanceBonusMaxLateCount?: number;
+  attendanceBonusRequireZeroAlpha?: boolean;
+  units?: number;
+  unitRate?: number;
+  achievementPct?: number;
+  tiers?: IncentiveTierRule[];
+}): number {
+  const {
+    scheme,
+    manualAmount = 0,
+    alphaDays,
+    lateCount,
+    attendanceBonusAmount = 0,
+    attendanceBonusMaxLateCount = 0,
+    attendanceBonusRequireZeroAlpha = true,
+    units = 0,
+    unitRate = 0,
+    achievementPct = 0,
+    tiers = DEFAULT_INCENTIVE_TIERS,
+  } = params;
+
+  if (scheme === 'Manual') {
+    return Math.max(0, Math.round(manualAmount));
+  }
+  if (scheme === 'Kehadiran') {
+    const alphaOk = !attendanceBonusRequireZeroAlpha || alphaDays === 0;
+    const lateOk = lateCount <= Math.max(0, attendanceBonusMaxLateCount);
+    return alphaOk && lateOk ? Math.max(0, Math.round(attendanceBonusAmount)) : 0;
+  }
+  if (scheme === 'Per Unit') {
+    return Math.max(0, Math.round(Math.max(0, units) * Math.max(0, unitRate)));
+  }
+  // 'Tier Target'
+  const sorted = [...tiers].sort((a, b) => b.minPct - a.minPct);
+  const matched = sorted.find((t) => achievementPct >= t.minPct);
+  return matched ? Math.max(0, Math.round(matched.bonus)) : 0;
+}
+
+export function detectPayrollBatchAnomalies(
+  slips: PayrollSlipRecord[],
+  previousSlips: PayrollSlipRecord[] = []
+): PayrollAnomalyItem[] {
+  const anomalies: PayrollAnomalyItem[] = [];
+
+  // 1. Duplicate bank account across distinct employees
+  const accountBuckets = new Map<string, PayrollSlipRecord[]>();
+  for (const slip of slips) {
+    const cleanAcc = (slip.bankAccountNumber || '').replace(/[^0-9]/g, '');
+    if (cleanAcc.length >= 5) {
+      const bucket = accountBuckets.get(cleanAcc) ?? [];
+      bucket.push(slip);
+      accountBuckets.set(cleanAcc, bucket);
+    } else {
+      anomalies.push({
+        id: `anom-acc-missing-${slip.id}`,
+        severity: 'warning',
+        category: 'rekening-kosong',
+        employeeId: slip.employeeId,
+        employeeCode: slip.employeeCode,
+        employeeName: slip.fullName,
+        entityName: slip.entityName,
+        title: 'Nomor Rekening Belum Lengkap',
+        detail: `${slip.fullName} (${slip.employeeCode}) memiliki nomor rekening "${slip.bankAccountNumber || '-'}" (< 6 digit).`,
+      });
+    }
+  }
+
+  for (const [accNum, bucket] of accountBuckets.entries()) {
+    const uniqueEmployees = new Set(bucket.map((s) => s.employeeId));
+    if (uniqueEmployees.size > 1) {
+      for (const s of bucket) {
+        const peers = bucket
+          .filter((p) => p.employeeId !== s.employeeId)
+          .map((p) => p.employeeCode)
+          .join(', ');
+        anomalies.push({
+          id: `anom-acc-dup-${s.id}`,
+          severity: 'critical',
+          category: 'rekening-ganda',
+          employeeId: s.employeeId,
+          employeeCode: s.employeeCode,
+          employeeName: s.fullName,
+          entityName: s.entityName,
+          title: 'Rekening Bank Ganda Terdeteksi',
+          detail: `No. rek ${accNum} (${s.bankName}) dipakai bersamaan oleh ${s.employeeCode} dan ${peers}.`,
+        });
+      }
+    }
+  }
+
+  // 2. Per-slip financial checks
+  for (const slip of slips) {
+    if (slip.belowUmrWarning && slip.wageBasis !== 'Harian') {
+      anomalies.push({
+        id: `anom-umr-${slip.id}`,
+        severity: 'warning',
+        category: 'bawah-umr',
+        employeeId: slip.employeeId,
+        employeeCode: slip.employeeCode,
+        employeeName: slip.fullName,
+        entityName: slip.entityName,
+        title: 'Gaji Pokok di Bawah UMR Wilayah',
+        detail: `${slip.fullName}: ${formatRupiahDot(slip.baseSalary)} < acuan ${slip.regionName} (${formatRupiahDot(slip.umrReference)}).`,
+      });
+    }
+
+    if (slip.wageBasis === 'Harian' && (slip.presentDaysCount ?? 0) === 0) {
+      anomalies.push({
+        id: `anom-harian-0-${slip.id}`,
+        severity: 'warning',
+        category: 'harian-nol-hadir',
+        employeeId: slip.employeeId,
+        employeeCode: slip.employeeCode,
+        employeeName: slip.fullName,
+        entityName: slip.entityName,
+        title: 'Pekerja Harian Belum Ada Hari Hadir',
+        detail: `${slip.fullName} (${slip.employeeCode}) berstatus Harian (PKHL) dengan 0 hari hadir di periode cut-off ini.`,
+      });
+    }
+
+    if (slip.grossIncome > 0 && slip.totalDeductions > slip.grossIncome * 0.5) {
+      const pct = Math.round((slip.totalDeductions / slip.grossIncome) * 100);
+      anomalies.push({
+        id: `anom-ded-${slip.id}`,
+        severity: 'warning',
+        category: 'potongan-ekstrem',
+        employeeId: slip.employeeId,
+        employeeCode: slip.employeeCode,
+        employeeName: slip.fullName,
+        entityName: slip.entityName,
+        title: `Potongan Mencapai ${pct}% dari Bruto`,
+        detail: `${slip.fullName}: potongan ${formatRupiahDot(slip.totalDeductions)} dari bruto ${formatRupiahDot(slip.grossIncome)}.`,
+      });
+    }
+
+    const priorMatches = previousSlips
+      .filter((p) => p.employeeId === slip.employeeId && p.period < slip.period && p.takeHomePay > 0)
+      .sort((a, b) => b.period.localeCompare(a.period));
+    const prev = priorMatches[0];
+    if (prev && prev.takeHomePay > 0) {
+      const normalizedCurrThp = Math.max(
+        0,
+        slip.takeHomePay - (slip.thrAmount ?? 0) - slip.pkwtCompensation
+      );
+      const normalizedPrevThp = Math.max(
+        0,
+        prev.takeHomePay - (prev.thrAmount ?? 0) - prev.pkwtCompensation
+      );
+      if (normalizedPrevThp > 0) {
+        const deltaPct = Math.round(
+          ((normalizedCurrThp - normalizedPrevThp) / normalizedPrevThp) * 100
+        );
+        if (Math.abs(deltaPct) >= 30) {
+          const direction = deltaPct > 0 ? `Naik +${deltaPct}%` : `Turun ${deltaPct}%`;
+          anomalies.push({
+            id: `anom-var-${slip.id}`,
+            severity: 'warning',
+            category: 'selisih-thp',
+            employeeId: slip.employeeId,
+            employeeCode: slip.employeeCode,
+            employeeName: slip.fullName,
+            entityName: slip.entityName,
+            title: `Lonjakan / Penurunan THP (${direction})`,
+            detail: `${slip.fullName}: THP reguler ${formatRupiahDot(normalizedPrevThp)} (${prev.periodLabel}) → ${formatRupiahDot(normalizedCurrThp)}.`,
+          });
+        }
+      }
+    }
+  }
+
+  return anomalies;
 }
 
 export interface ResignProrataResult {
@@ -806,6 +1739,9 @@ export function computePayrollSlip(params: {
   sourceFileName?: string;
   excelBaseMismatchWarning?: string;
   pkwtContractClaimedNumber?: string;
+  includeThr?: boolean;
+  autoIncludeDuePkwtComp?: boolean;
+  claimedPkwtNumbers?: string[];
   status?: PayrollRunStatus;
   overrides?: {
     bpjsKesEmployee?: number;
@@ -825,24 +1761,88 @@ export function computePayrollSlip(params: {
     sourceFileName,
     excelBaseMismatchWarning,
     pkwtContractClaimedNumber,
+    includeThr = false,
+    autoIncludeDuePkwtComp = false,
+    claimedPkwtNumbers = [],
     status = 'Draft',
     overrides,
   } = params;
 
+  const clientRule = resolveClientPayrollRule(employee.entityName, tariffs);
+  const cutoffWindow = resolvePayrollCutoffWindow(period, clientRule);
+  const effectiveWorkingDays = Math.max(
+    1,
+    clientRule.workingDaysPerMonth || tariffs.workingDaysPerMonth || 22
+  );
+
+  // Attendance summary within client cut-off date window
+  const attSummary = summarizeEmployeeAttendanceForPayroll(
+    employee,
+    attendanceLogs,
+    leaveAbsences,
+    cutoffWindow
+  );
+
   const baseInfo = resolveEmployeeBaseSalary(employee, entities, tariffs.regionalTiers);
+  const wageBasis: WageBasisType =
+    edits.wageBasisOverride ?? employee.wageBasis ?? clientRule.defaultWageBasis ?? 'Bulanan';
+  const dailyRate = Math.max(
+    0,
+    Math.round(
+      typeof edits.dailyRateOverride === 'number'
+        ? edits.dailyRateOverride
+        : typeof employee.dailyRate === 'number' && employee.dailyRate > 0
+          ? employee.dailyRate
+          : clientRule.defaultDailyRate && clientRule.defaultDailyRate > 0
+            ? clientRule.defaultDailyRate
+            : Math.round(baseInfo.baseSalary / effectiveWorkingDays)
+    )
+  );
+
+  const alphaDaysCount =
+    typeof edits.alphaDaysOverride === 'number'
+      ? Math.max(0, Math.round(edits.alphaDaysOverride))
+      : attSummary.alphaDays;
+  const lateMinutesCount =
+    typeof edits.lateMinutesOverride === 'number'
+      ? Math.max(0, Math.round(edits.lateMinutesOverride))
+      : attSummary.lateMinutes;
+  const presentDaysCount =
+    typeof edits.presentDaysOverride === 'number'
+      ? Math.max(0, Math.round(edits.presentDaysOverride))
+      : wageBasis === 'Harian'
+        ? attSummary.presentDays
+        : Math.max(attSummary.presentDays, Math.max(0, effectiveWorkingDays - alphaDaysCount));
+
   const isResign = employee.status === 'Resign';
   const prorata = calculateResignProrataRatio(
     period,
     employee.resignDate,
     baseInfo.baseSalary,
-    tariffs.workingDaysPerMonth
+    effectiveWorkingDays
   );
+  const joinProrata =
+    !isResign && wageBasis === 'Bulanan'
+      ? calculateJoinProrataRatio({
+          cutoffStartIso: cutoffWindow.startIso,
+          cutoffEndIso: cutoffWindow.endIso,
+          joinDate: employee.joinDate,
+          fullBaseSalary: baseInfo.baseSalary,
+        })
+      : { isJoinProrated: false, activeDays: 0, totalDays: 0, proratedBaseSalary: baseInfo.baseSalary };
 
   let baseSalary = baseInfo.baseSalary;
   let prorataActiveDays: number | undefined;
   let prorataTotalDays: number | undefined;
+  let joinProrated = false;
 
-  if (isResign) {
+  if (wageBasis === 'Harian') {
+    if (typeof edits.baseSalaryOverride === 'number' && edits.baseSalaryOverride >= 0) {
+      baseSalary = Math.round(edits.baseSalaryOverride);
+    } else {
+      baseSalary = presentDaysCount * dailyRate;
+    }
+  } else if (isResign) {
     prorataTotalDays = prorata.totalDays;
     if (typeof edits.prorataDaysOverride === 'number' && edits.prorataDaysOverride >= 0) {
       prorataActiveDays = Math.min(prorata.totalDays, Math.round(edits.prorataDaysOverride));
@@ -858,6 +1858,11 @@ export function computePayrollSlip(params: {
     }
   } else if (typeof edits.baseSalaryOverride === 'number' && edits.baseSalaryOverride >= 0) {
     baseSalary = Math.round(edits.baseSalaryOverride);
+  } else if (joinProrata.isJoinProrated) {
+    joinProrated = true;
+    prorataActiveDays = joinProrata.activeDays;
+    prorataTotalDays = joinProrata.totalDays;
+    baseSalary = joinProrata.proratedBaseSalary;
   }
 
   const settlementType: PayrollSettlementType = isResign
@@ -866,76 +1871,254 @@ export function computePayrollSlip(params: {
 
   const effectiveSourceTag: BaseSalarySourceTag =
     typeof edits.baseSalaryOverride === 'number' &&
-    edits.baseSalaryOverride !== (isResign ? prorata.proratedBaseSalary : baseInfo.baseSalary)
+    edits.baseSalaryOverride !==
+      (wageBasis === 'Harian'
+        ? presentDaysCount * dailyRate
+        : isResign
+          ? prorata.proratedBaseSalary
+          : joinProrata.isJoinProrated
+            ? joinProrata.proratedBaseSalary
+            : baseInfo.baseSalary)
       ? 'Override Kontrak Individu'
       : baseInfo.sourceTag;
 
   const effectiveBelowUmr =
+    wageBasis !== 'Harian' &&
     baseInfo.umrReference > 0 &&
-    (isResign ? baseInfo.baseSalary < baseInfo.umrReference : baseSalary < baseInfo.umrReference);
+    (isResign || joinProrated ? baseInfo.baseSalary < baseInfo.umrReference : baseSalary < baseInfo.umrReference);
 
   const fixedAllowance = Math.max(0, Math.round(edits.fixedAllowance ?? 0));
   const variableAllowance = Math.max(0, Math.round(edits.variableAllowance ?? 0));
-  const overtimePay = Math.max(0, Math.round(edits.overtimePay ?? 0));
-  const incentiveBonus = Math.max(0, Math.round(edits.incentiveBonus ?? 0));
-  const pkwtCompensation = Math.max(0, Math.round(edits.pkwtCompensation ?? 0));
+  const dailyMealRate = Math.max(0, Math.round(clientRule.dailyMealTransportRate ?? 0));
+  const attendanceAllowance =
+    typeof edits.attendanceAllowanceOverride === 'number'
+      ? Math.max(0, Math.round(edits.attendanceAllowanceOverride))
+      : dailyMealRate > 0
+        ? presentDaysCount * dailyMealRate
+        : 0;
+
+  // PP 35/2021 1/173 Overtime
+  const overtimeMonthlyBasis =
+    wageBasis === 'Harian'
+      ? dailyRate * effectiveWorkingDays + fixedAllowance
+      : baseInfo.baseSalary + fixedAllowance;
+  const overtimeWorkdayHours = Math.max(0, Number(edits.overtimeWorkdayHours) || 0);
+  const overtimeHolidayHours = Math.max(0, Number(edits.overtimeHolidayHours) || 0);
+  const otCalc = calculateOvertimePayPp35(
+    overtimeMonthlyBasis,
+    overtimeWorkdayHours,
+    overtimeHolidayHours
+  );
+  const overtimePay =
+    typeof edits.overtimePay === 'number'
+      ? Math.max(0, Math.round(edits.overtimePay))
+      : otCalc.overtimePay;
+
+  // 4-Scheme Automated Incentive Engine
+  const incentiveScheme: IncentiveSchemeType =
+    edits.incentiveSchemeOverride ?? clientRule.incentiveScheme ?? 'Manual';
+  const incentiveUnits = Math.max(0, Number(edits.incentiveUnits) || 0);
+  const incentiveAchievementPct = Math.max(0, Number(edits.incentiveAchievementPct) || 0);
+  const effectiveAttendanceDaysOk =
+    wageBasis === 'Harian' ? presentDaysCount > 0 : true;
+  const computedSchemeIncentive =
+    incentiveScheme === 'Kehadiran' && !effectiveAttendanceDaysOk
+      ? 0
+      : calculateIncentiveByScheme({
+          scheme: incentiveScheme,
+          manualAmount: edits.incentiveBonus ?? 0,
+          alphaDays: alphaDaysCount,
+          lateCount: attSummary.lateCount,
+          attendanceBonusAmount: clientRule.attendanceBonusAmount ?? 0,
+          attendanceBonusMaxLateCount: clientRule.attendanceBonusMaxLateCount ?? 0,
+          attendanceBonusRequireZeroAlpha: clientRule.attendanceBonusRequireZeroAlpha ?? true,
+          units: incentiveUnits,
+          unitRate: clientRule.incentiveUnitRate ?? 0,
+          achievementPct: incentiveAchievementPct,
+          tiers: clientRule.incentiveTiers ?? DEFAULT_INCENTIVE_TIERS,
+        });
+  const incentiveBonus =
+    incentiveScheme === 'Manual'
+      ? Math.max(0, Math.round(edits.incentiveBonus ?? 0))
+      : typeof edits.incentiveBonus === 'number' &&
+          edits.incentiveBonus > 0 &&
+          edits.incentiveUnits === undefined &&
+          edits.incentiveAchievementPct === undefined
+        ? Math.max(0, Math.round(edits.incentiveBonus))
+        : computedSchemeIncentive;
+
+  // THR Calculator (Permenaker 6/2016)
+  const thrEligibility: ThrEligibilityType =
+    edits.thrEligibilityOverride ??
+    employee.thrEligibility ??
+    clientRule.defaultThrEligibility ??
+    'Otomatis';
+  const effectiveIncludeThr = Boolean(
+    edits.includeThrOverride ??
+      includeThr ??
+      (typeof edits.thrAmountOverride === 'number' && edits.thrAmountOverride > 0)
+  );
+  const thrWageBasis =
+    (wageBasis === 'Harian' ? dailyRate * effectiveWorkingDays : baseInfo.baseSalary) +
+    fixedAllowance;
+  const thrCalc = calculateThrAmount({
+    joinDate: employee.joinDate,
+    period,
+    monthlyWageBase: thrWageBasis,
+    eligibility: thrEligibility,
+    policyFixedAmount: employee.thrFixedAmount ?? clientRule.thrPolicyFixedAmount ?? 0,
+  });
+  const thrAmount =
+    typeof edits.thrAmountOverride === 'number'
+      ? Math.max(0, Math.round(edits.thrAmountOverride))
+      : effectiveIncludeThr
+        ? thrCalc.amount
+        : 0;
+
+  // Automatic PP 35/2021 End-of-Contract PKWT Compensation when contract ends in cut-off window
+  const contractEndsInCutoff =
+    wageBasis !== 'Harian' &&
+    employee.contractType === 'PKWT' &&
+    Boolean(employee.contractEndDate) &&
+    employee.contractEndDate >= cutoffWindow.startIso &&
+    employee.contractEndDate <= cutoffWindow.endIso &&
+    !claimedPkwtNumbers.includes(employee.contractNumber);
+  const autoPkwtCalc =
+    autoIncludeDuePkwtComp && contractEndsInCutoff && edits.pkwtCompensation === undefined
+      ? calculatePkwtCompensationAmount(employee, baseInfo.baseSalary, fixedAllowance)
+      : { eligible: false, tenureMonths: 0, amount: 0 };
+  const autoPkwtCompTriggered = Boolean(autoPkwtCalc.eligible && autoPkwtCalc.amount > 0);
+  const pkwtCompensation = Math.max(
+    0,
+    Math.round(
+      typeof edits.pkwtCompensation === 'number'
+        ? edits.pkwtCompensation
+        : autoPkwtCompTriggered
+          ? autoPkwtCalc.amount
+          : 0
+    )
+  );
+  const resolvedPkwtClaimedNumber =
+    pkwtContractClaimedNumber ?? (autoPkwtCompTriggered ? employee.contractNumber : undefined);
+
   const otherCompensation = Math.max(0, Math.round(edits.otherCompensation ?? 0));
 
   const grossIncome =
     baseSalary +
     fixedAllowance +
     variableAllowance +
+    attendanceAllowance +
     overtimePay +
     incentiveBonus +
+    thrAmount +
     pkwtCompensation +
     otherCompensation;
 
-  // BPJS Wage bases
+  // BPJS Segmentation (PU Lengkap / PU Tanpa JP / BPU JKK+JKM / BPU JKK+JKM+JHT / Non-BPJS)
+  const defaultSegmentForBasis: BpjsSegmentType =
+    wageBasis === 'Harian' && clientRule.defaultBpjsSegment === 'PU Lengkap'
+      ? 'BPU JKK + JKM'
+      : clientRule.defaultBpjsSegment ?? 'PU Lengkap';
+  const bpjsSegment: BpjsSegmentType =
+    edits.bpjsSegmentOverride ?? employee.bpjsSegment ?? defaultSegmentForBasis;
+  const bpjsContributionBearer: BpjsContributionBearer =
+    edits.bpjsBearerOverride ??
+    employee.bpjsContributionBearer ??
+    clientRule.defaultBpjsBearer ??
+    'Karyawan & Perusahaan';
+  const jkkRiskRate = clientRule.jkkRiskRate ?? tariffs.bpjsJkkCompRate ?? 0.0024;
+
   const bpjsKesBase = Math.min(baseSalary + fixedAllowance, tariffs.bpjsKesWageCap);
   const bpjsTkBase = baseSalary + fixedAllowance;
   const bpjsJpBase = Math.min(baseSalary + fixedAllowance, tariffs.bpjsJpWageCap);
 
-  const bpjsKesEmployee =
-    typeof overrides?.bpjsKesEmployee === 'number'
-      ? Math.max(0, Math.round(overrides.bpjsKesEmployee))
-      : Math.round(bpjsKesBase * tariffs.bpjsKesEmpRate);
+  let bpjsKesEmployee = 0;
+  let bpjsTkJhtEmployee = 0;
+  let bpjsTkJpEmployee = 0;
+  let bpjsBpuEmployee = 0;
 
-  const bpjsTkJhtEmployee =
-    typeof overrides?.bpjsTkEmployee === 'number'
-      ? Math.max(0, Math.round(overrides.bpjsTkEmployee))
-      : Math.round(bpjsTkBase * tariffs.bpjsJhtEmpRate);
+  let bpjsKesCompany = 0;
+  let bpjsTkJhtCompany = 0;
+  let bpjsTkJpCompany = 0;
+  let bpjsTkJkkCompany = 0;
+  let bpjsTkJkmCompany = 0;
+  let bpjsBpuCompany = 0;
 
-  const bpjsTkJpEmployee =
-    typeof overrides?.bpjsTkEmployee === 'number'
-      ? 0
-      : Math.round(bpjsJpBase * tariffs.bpjsJpEmpRate);
+  if (bpjsSegment === 'PU Lengkap' || bpjsSegment === 'PU Tanpa JP') {
+    const includeJp = bpjsSegment === 'PU Lengkap';
+    const rawKesEmp =
+      typeof overrides?.bpjsKesEmployee === 'number'
+        ? Math.max(0, Math.round(overrides.bpjsKesEmployee))
+        : Math.round(bpjsKesBase * tariffs.bpjsKesEmpRate);
+    const rawJhtEmp =
+      typeof overrides?.bpjsTkEmployee === 'number'
+        ? Math.max(0, Math.round(overrides.bpjsTkEmployee))
+        : Math.round(bpjsTkBase * tariffs.bpjsJhtEmpRate);
+    const rawJpEmp =
+      typeof overrides?.bpjsTkEmployee === 'number'
+        ? 0
+        : includeJp
+          ? Math.round(bpjsJpBase * tariffs.bpjsJpEmpRate)
+          : 0;
 
-  const bpjsKesCompany = Math.round(bpjsKesBase * tariffs.bpjsKesCompRate);
-  const bpjsTkJhtCompany = Math.round(bpjsTkBase * tariffs.bpjsJhtCompRate);
-  const bpjsTkJpCompany = Math.round(bpjsJpBase * tariffs.bpjsJpCompRate);
-  const bpjsTkJkkCompany = Math.round(bpjsTkBase * tariffs.bpjsJkkCompRate);
-  const bpjsTkJkmCompany = Math.round(bpjsTkBase * tariffs.bpjsJkmCompRate);
+    const rawKesComp = Math.round(bpjsKesBase * tariffs.bpjsKesCompRate);
+    const rawJhtComp = Math.round(bpjsTkBase * tariffs.bpjsJhtCompRate);
+    const rawJpComp = includeJp ? Math.round(bpjsJpBase * tariffs.bpjsJpCompRate) : 0;
+    const rawJkkComp = Math.round(bpjsTkBase * jkkRiskRate);
+    const rawJkmComp = Math.round(bpjsTkBase * tariffs.bpjsJkmCompRate);
 
-  // Attendance deductions
-  const attSummary = summarizeEmployeeAttendanceForPayroll(
-    employee,
-    attendanceLogs,
-    leaveAbsences
-  );
-  const alphaDaysCount =
-    typeof edits.alphaDaysOverride === 'number'
-      ? Math.max(0, Math.round(edits.alphaDaysOverride))
-      : attSummary.alphaDays;
+    if (bpjsContributionBearer === 'Ditanggung Perusahaan') {
+      bpjsKesEmployee = 0;
+      bpjsTkJhtEmployee = 0;
+      bpjsTkJpEmployee = 0;
+      bpjsKesCompany = rawKesComp + rawKesEmp;
+      bpjsTkJhtCompany = rawJhtComp + rawJhtEmp;
+      bpjsTkJpCompany = rawJpComp + rawJpEmp;
+      bpjsTkJkkCompany = rawJkkComp;
+      bpjsTkJkmCompany = rawJkmComp;
+    } else {
+      bpjsKesEmployee = rawKesEmp;
+      bpjsTkJhtEmployee = rawJhtEmp;
+      bpjsTkJpEmployee = rawJpEmp;
+      bpjsKesCompany = rawKesComp;
+      bpjsTkJhtCompany = rawJhtComp;
+      bpjsTkJpCompany = rawJpComp;
+      bpjsTkJkkCompany = rawJkkComp;
+      bpjsTkJkmCompany = rawJkmComp;
+    }
+  } else if (bpjsSegment === 'BPU JKK + JKM' || bpjsSegment === 'BPU JKK + JKM + JHT') {
+    const defaultBpuFee =
+      bpjsSegment === 'BPU JKK + JKM + JHT'
+        ? clientRule.bpuFullFee || 36800
+        : clientRule.bpuJkkJkmFee || 16800;
+    const resolvedBpuFee = Math.max(
+      0,
+      Math.round(
+        typeof edits.bpjsBpuFeeOverride === 'number'
+          ? edits.bpjsBpuFeeOverride
+          : typeof employee.bpjsBpuMonthlyFee === 'number'
+            ? employee.bpjsBpuMonthlyFee
+            : defaultBpuFee
+      )
+    );
+
+    if (bpjsContributionBearer === 'Ditanggung Perusahaan') {
+      bpjsBpuEmployee = 0;
+      bpjsBpuCompany = resolvedBpuFee;
+    } else {
+      bpjsBpuEmployee = resolvedBpuFee;
+      bpjsBpuCompany = 0;
+    }
+  }
+  // 'Non-BPJS' keeps all BPJS employee & company contributions at 0
+
+  // Alpha deduction only applies to Bulanan; Harian uses no-work-no-pay (presentDays * dailyRate)
   const perDayAlpha =
     tariffs.alphaDeductionMode === 'fixed'
       ? tariffs.alphaFixedPerDay
-      : Math.round(baseSalary / Math.max(1, tariffs.workingDaysPerMonth));
-  const alphaDeduction = alphaDaysCount * perDayAlpha;
+      : Math.round(baseSalary / Math.max(1, effectiveWorkingDays));
+  const alphaDeduction = wageBasis === 'Harian' ? 0 : alphaDaysCount * perDayAlpha;
 
-  const lateMinutesCount =
-    typeof edits.lateMinutesOverride === 'number'
-      ? Math.max(0, Math.round(edits.lateMinutesOverride))
-      : attSummary.lateMinutes;
   const lateDeduction =
     tariffs.lateDeductionPerMinute > 0
       ? Math.round(lateMinutesCount * tariffs.lateDeductionPerMinute)
@@ -959,6 +2142,7 @@ export function computePayrollSlip(params: {
     bpjsKesEmployee +
     bpjsTkJhtEmployee +
     bpjsTkJpEmployee +
+    bpjsBpuEmployee +
     pph21Employee +
     alphaDeduction +
     lateDeduction +
@@ -973,6 +2157,7 @@ export function computePayrollSlip(params: {
     bpjsTkJpCompany +
     bpjsTkJkkCompany +
     bpjsTkJkmCompany +
+    bpjsBpuCompany +
     pph21CompanySubsidy;
 
   return {
@@ -1008,6 +2193,22 @@ export function computePayrollSlip(params: {
     prorataActiveDays,
     prorataTotalDays,
     fullBaseSalary: baseInfo.baseSalary,
+    wageBasis,
+    dailyRate,
+    presentDaysCount,
+    lateCount: attSummary.lateCount,
+    joinProrated,
+    attendanceAllowance,
+    thrEligibility,
+    thrAmount,
+    includeThr: effectiveIncludeThr,
+    incentiveScheme,
+    incentiveUnits,
+    incentiveAchievementPct,
+    overtimeWorkdayHours,
+    overtimeHolidayHours,
+    overtimeHourlyRate: otCalc.hourlyRate,
+    autoPkwtCompTriggered,
     baseSalary,
     fixedAllowance,
     variableAllowance,
@@ -1019,6 +2220,7 @@ export function computePayrollSlip(params: {
     bpjsKesEmployee,
     bpjsTkJhtEmployee,
     bpjsTkJpEmployee,
+    bpjsBpuEmployee,
     pph21Employee,
     alphaDaysCount,
     alphaDeduction,
@@ -1032,11 +2234,19 @@ export function computePayrollSlip(params: {
     bpjsTkJpCompany,
     bpjsTkJkkCompany,
     bpjsTkJkmCompany,
+    bpjsBpuCompany,
     pph21CompanySubsidy,
     totalCompanyCost,
+    cutoffStartIso: cutoffWindow.startIso,
+    cutoffEndIso: cutoffWindow.endIso,
+    cutoffLabel: cutoffWindow.label,
+    paydayLabel: cutoffWindow.paydayLabel,
+    bpjsSegment,
+    bpjsContributionBearer,
+    jkkRiskRate,
     takeHomePay,
     status,
-    pkwtContractClaimedNumber,
+    pkwtContractClaimedNumber: resolvedPkwtClaimedNumber,
     notes: edits.notes,
     updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
   };
@@ -1068,16 +2278,28 @@ export function upsertPayrollSlipsIdempotent(
 export function summarizePayrollPeriodRun(
   period: string,
   slips: PayrollSlipRecord[],
-  prevRun?: PayrollPeriodRun
+  prevRun?: PayrollPeriodRun,
+  entityScope?: string
 ): PayrollPeriodRun {
-  const periodSlips = slips.filter((s) => s.period === period);
+  const normalizedScope =
+    !entityScope || entityScope.trim() === '' || entityScope.trim() === 'Semua'
+      ? prevRun?.entityScope || 'Semua'
+      : entityScope.trim();
+  const periodSlips = slips.filter(
+    (s) => s.period === period && (normalizedScope === 'Semua' || s.entityName === normalizedScope)
+  );
   const totalGross = periodSlips.reduce((sum, s) => sum + s.grossIncome, 0);
   const totalCompensation = periodSlips.reduce(
-    (sum, s) => sum + s.pkwtCompensation + s.otherCompensation,
+    (sum, s) => sum + (s.thrAmount ?? 0) + s.pkwtCompensation + s.otherCompensation,
     0
   );
   const totalBpjsEmployee = periodSlips.reduce(
-    (sum, s) => sum + s.bpjsKesEmployee + s.bpjsTkJhtEmployee + s.bpjsTkJpEmployee,
+    (sum, s) =>
+      sum +
+      s.bpjsKesEmployee +
+      s.bpjsTkJhtEmployee +
+      s.bpjsTkJpEmployee +
+      (s.bpjsBpuEmployee ?? 0),
     0
   );
   const totalPph21 = periodSlips.reduce((sum, s) => sum + s.pph21Employee, 0);
@@ -1086,12 +2308,23 @@ export function summarizePayrollPeriodRun(
   const totalCompanyCost = periodSlips.reduce((sum, s) => sum + s.totalCompanyCost, 0);
 
   const sources = Array.from(new Set(periodSlips.map((s) => s.calculationSource)));
+  const uniqueCutoffs = Array.from(
+    new Set(periodSlips.map((s) => s.cutoffLabel).filter(Boolean) as string[])
+  );
   const status: PayrollRunStatus =
     prevRun?.status ?? (periodSlips[0]?.status ?? 'Draft');
 
   return {
+    runKey: buildPayrollRunKey(period, normalizedScope),
     period,
     periodLabel: formatPayrollPeriodLabel(period),
+    entityScope: normalizedScope,
+    cutoffSummary:
+      uniqueCutoffs.length === 1
+        ? uniqueCutoffs[0]
+        : uniqueCutoffs.length > 1
+          ? `${uniqueCutoffs.length} Jadwal Cut-Off`
+          : prevRun?.cutoffSummary,
     status,
     locked: status === 'Disetujui',
     submittedBy: prevRun?.submittedBy,
@@ -1127,7 +2360,9 @@ export function buildPayrollTemplateWorkbookBytes(params: {
       (e.status === 'Resign' && !settledResignEmployeeIds.includes(e.id))
   );
   const rows = activeEmployees.map((emp) => {
+    const rule = resolveClientPayrollRule(emp.entityName, tariffs);
     const baseInfo = resolveEmployeeBaseSalary(emp, entities, tariffs.regionalTiers);
+    const wageBasis = emp.wageBasis ?? rule.defaultWageBasis ?? 'Bulanan';
     const prorata =
       emp.status === 'Resign'
         ? calculateResignProrataRatio(
@@ -1142,15 +2377,22 @@ export function buildPayrollTemplateWorkbookBytes(params: {
       NIK_Karyawan: emp.employeeCode,
       Nama_Karyawan: emp.fullName,
       Status_Karyawan: emp.status,
+      Basis_Upah: wageBasis,
       Jenis_Settlement: emp.status === 'Resign' ? 'Final Settlement (Resign)' : 'Reguler',
       Unit_Atau_Klien: emp.entityName,
       Penempatan: emp.placementName || emp.placementArea || '-',
       Acuan_Wilayah_UMR: baseInfo.regionName,
       Base_Gaji: prorata ? prorata.proratedBaseSalary : baseInfo.baseSalary,
+      Hari_Hadir: '',
       Tunjangan_Tetap: 0,
       Tunjangan_Tidak_Tetap: 0,
+      Lembur_Jam_Kerja: 0,
+      Lembur_Jam_Libur: 0,
       Lembur: 0,
+      Unit_Insentif: 0,
+      Target_KPI_Pct: 0,
       Insentif_Bonus: 0,
+      THR: 0,
       Kompensasi_PKWT: 0,
       Kompensasi_Lain: 0,
       Potongan_Alpha_Hari: 0,
@@ -1177,26 +2419,37 @@ export function buildPayrollRecapWorkbookBytes(
 ): Uint8Array {
   const recapRows = slips.map((s) => ({
     Periode: s.periodLabel,
+    Periode_Cut_Off: s.cutoffLabel || '-',
+    Jadwal_Gajian: s.paydayLabel || '-',
     NIK_Karyawan: s.employeeCode,
     Nama_Lengkap: s.fullName,
+    Basis_Upah: s.wageBasis ?? 'Bulanan',
+    Hari_Hadir: s.presentDaysCount ?? 0,
     Jenis_Settlement: s.settlementType ?? 'Reguler',
     Unit_Klien: s.entityName,
     Penempatan: s.placementName,
+    Segmen_BPJS: s.bpjsSegment ?? 'PU Lengkap',
+    Penanggung_BPJS: s.bpjsContributionBearer ?? 'Karyawan & Perusahaan',
     Sumber_Hitungan: s.calculationSource,
     Sumber_Base_Gaji: s.baseSalarySourceTag,
     Gaji_Pokok: s.baseSalary,
     Tunjangan_Tetap: s.fixedAllowance,
+    Tunjangan_Kehadiran: s.attendanceAllowance ?? 0,
     Tunjangan_Variabel: s.variableAllowance,
     Lembur: s.overtimePay,
+    Skema_Insentif: s.incentiveScheme ?? 'Manual',
     Insentif_Bonus: s.incentiveBonus,
+    THR: s.thrAmount ?? 0,
     Kompensasi_PKWT: s.pkwtCompensation,
     Kompensasi_Lain: s.otherCompensation,
     Total_Bruto: s.grossIncome,
     Pot_BPJS_Kes_1pct: s.bpjsKesEmployee,
     Pot_BPJS_JHT_2pct: s.bpjsTkJhtEmployee,
     Pot_BPJS_JP_1pct: s.bpjsTkJpEmployee,
+    Pot_BPJS_BPU: s.bpjsBpuEmployee ?? 0,
     Pot_PPh21: s.pph21Employee,
     Pot_Alpha: s.alphaDeduction,
+    Pot_Telat: s.lateDeduction,
     Pot_Kasbon_Lain: s.loanKasbonDeduction + s.otherDeduction,
     Total_Potongan: s.totalDeductions,
     THP_Diterima_Bersih: s.takeHomePay,
@@ -1205,7 +2458,8 @@ export function buildPayrollRecapWorkbookBytes(
       s.bpjsTkJhtCompany +
       s.bpjsTkJpCompany +
       s.bpjsTkJkkCompany +
-      s.bpjsTkJkmCompany,
+      s.bpjsTkJkmCompany +
+      (s.bpjsBpuCompany ?? 0),
     Total_Biaya_Perusahaan: s.totalCompanyCost,
     Status_Slip: s.status,
   }));
@@ -1382,19 +2636,46 @@ export function parseAndValidatePayrollExcel(params: {
     const excelBase = parseExcelNumber(
       pickCell(raw, ['Base_Gaji', 'Gaji_Pokok', 'Base_Salary'])
     );
+    const presentDaysOverride = parseExcelNumber(
+      pickCell(raw, ['Hari_Hadir', 'Present_Days'])
+    );
     const fixedAllowance =
       parseExcelNumber(pickCell(raw, ['Tunjangan_Tetap', 'Fixed_Allowance'])) ?? 0;
     const variableAllowance =
       parseExcelNumber(
         pickCell(raw, ['Tunjangan_Tidak_Tetap', 'Tunjangan_Variabel', 'Variable_Allowance'])
       ) ?? 0;
-    const overtimePay = parseExcelNumber(pickCell(raw, ['Lembur', 'Overtime'])) ?? 0;
+    const overtimeWorkdayHours = parseExcelNumber(
+      pickCell(raw, ['Lembur_Jam_Kerja', 'Overtime_Workday_Hours'])
+    );
+    const overtimeHolidayHours = parseExcelNumber(
+      pickCell(raw, ['Lembur_Jam_Libur', 'Overtime_Holiday_Hours'])
+    );
+    const rawOvertimePay = parseExcelNumber(pickCell(raw, ['Lembur', 'Overtime']));
+    const overtimePay =
+      rawOvertimePay !== undefined && rawOvertimePay > 0
+        ? rawOvertimePay
+        : overtimeWorkdayHours || overtimeHolidayHours
+          ? undefined
+          : 0;
+    const incentiveUnits = parseExcelNumber(pickCell(raw, ['Unit_Insentif', 'Incentive_Units']));
+    const incentiveAchievementPct = parseExcelNumber(
+      pickCell(raw, ['Target_KPI_Pct', 'Pencapaian_KPI', 'KPI_Pct'])
+    );
+    const rawIncentiveBonus = parseExcelNumber(
+      pickCell(raw, ['Insentif_Bonus', 'Insentif', 'Bonus'])
+    );
     const incentiveBonus =
-      parseExcelNumber(pickCell(raw, ['Insentif_Bonus', 'Insentif', 'Bonus'])) ?? 0;
+      rawIncentiveBonus !== undefined && rawIncentiveBonus > 0
+        ? rawIncentiveBonus
+        : incentiveUnits || incentiveAchievementPct
+          ? undefined
+          : 0;
+    const thrAmountOverride = parseExcelNumber(pickCell(raw, ['THR', 'THR_Amount']));
     const pkwtCompensation =
       parseExcelNumber(pickCell(raw, ['Kompensasi_PKWT', 'Kompensasi'])) ?? 0;
     const otherCompensation =
-      parseExcelNumber(pickCell(raw, ['Kompensasi_Lain', 'THR', 'Other_Compensation'])) ?? 0;
+      parseExcelNumber(pickCell(raw, ['Kompensasi_Lain', 'Other_Compensation'])) ?? 0;
     const alphaDaysOverride = parseExcelNumber(
       pickCell(raw, ['Potongan_Alpha_Hari', 'Alpha_Hari', 'Alpha'])
     );
@@ -1442,10 +2723,16 @@ export function parseAndValidatePayrollExcel(params: {
       excelBaseMismatchWarning: mismatchWarning,
       edits: {
         baseSalaryOverride: mode === 'full-override' ? excelBase : undefined,
+        presentDaysOverride,
         fixedAllowance,
         variableAllowance,
         overtimePay,
+        overtimeWorkdayHours,
+        overtimeHolidayHours,
         incentiveBonus,
+        incentiveUnits,
+        incentiveAchievementPct,
+        thrAmountOverride,
         pkwtCompensation,
         otherCompensation,
         alphaDaysOverride,

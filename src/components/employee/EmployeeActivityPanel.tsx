@@ -28,6 +28,7 @@ import {
 } from '../../utils/activityTimestampCamera';
 import { buildGoogleMapsUrl } from '../../utils/mapsUrl';
 import { ActivityTimestampCameraModal } from './ActivityTimestampCameraModal';
+import { useToast } from '../shared/FeedbackProvider';
 
 interface EmployeeActivityPanelProps {
   employee: EmployeeRecord;
@@ -71,6 +72,7 @@ export const EmployeeActivityPanel: React.FC<EmployeeActivityPanelProps> = ({
   onSubmitReport,
   onUpdateReport,
 }) => {
+  const toast = useToast();
   const scopeOptions = useMemo(() => resolveEmployeeActivityScopeOptions(employee), [employee]);
 
   const myReports = useMemo(
@@ -198,10 +200,13 @@ export const EmployeeActivityPanel: React.FC<EmployeeActivityPanelProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingReportId && !attachmentDataUrl.trim()) {
+      const msg =
+        'Ambil foto bukti melalui Live Timestamp Kamera terlebih dahulu sebelum mengirim laporan.';
       setFeedback({
         ok: false,
-        text: 'Ambil foto bukti melalui Live Timestamp Kamera terlebih dahulu sebelum mengirim laporan.',
+        text: msg,
       });
+      toast.error(msg);
       return;
     }
 
@@ -228,7 +233,10 @@ export const EmployeeActivityPanel: React.FC<EmployeeActivityPanelProps> = ({
 
     setFeedback({ ok: result.ok, text: result.message });
     if (result.ok) {
+      toast.success(result.message);
       resetFormToCreate();
+    } else {
+      toast.error(result.message);
     }
   };
 

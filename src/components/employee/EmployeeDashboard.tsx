@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Building2,
+  Briefcase,
   CalendarCheck2,
   Camera,
   CheckCircle2,
@@ -10,8 +10,8 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FileCheck2,
   FileText,
+  FolderOpen,
   History,
   Home,
   IdCard,
@@ -23,7 +23,6 @@ import {
   PenTool,
   ScanFace,
   ShieldCheck,
-  Upload,
   UserCheck,
   Wallet,
   X,
@@ -57,20 +56,19 @@ import { PkwtDocumentModal } from '../dashboard/PkwtDocumentModal';
 import { BpjsCardsSection } from '../shared/BpjsCardsSection';
 import { DigitalSignaturePad } from '../shared/DigitalSignaturePad';
 import { NotificationBellMenu } from '../shared/NotificationBellMenu';
+import { useToast } from '../shared/FeedbackProvider';
 import { FaceAttendanceCameraModal } from './FaceAttendanceCameraModal';
 import { SlipGajiModal } from '../payroll/SlipGajiModal';
 import { PayrollSlipRecord } from '../../utils/payrollCalculator';
 import { EmployeeActivityPanel } from './EmployeeActivityPanel';
 import { EmployeeLeavePanel } from './EmployeeLeavePanel';
+import { EmployeeDeepLinkTarget, EmployeeHomeView } from './EmployeeHomeView';
 
-export type EmployeeMenuId =
-  | 'emp-home'
-  | 'emp-attendance'
-  | 'emp-activity'
-  | 'emp-leave'
-  | 'emp-contract'
-  | 'emp-signature'
-  | 'emp-profile';
+export type EmployeePrimaryMenuId = 'emp-home' | 'emp-work' | 'emp-leave' | 'emp-docs';
+export type EmployeeMenuId = EmployeePrimaryMenuId | EmployeeDeepLinkTarget;
+
+type WorkSubTabId = 'attendance' | 'activity';
+type DocsSubTabId = 'contract' | 'signature' | 'profile';
 
 interface EmployeeDashboardProps {
   user: MasterAdminUser;
@@ -79,28 +77,43 @@ interface EmployeeDashboardProps {
 }
 
 interface EmployeeNavItem {
-  id: EmployeeMenuId;
+  id: EmployeePrimaryMenuId;
   label: string;
+  shortLabel: string;
+  subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const EMPLOYEE_MENU_ITEMS: EmployeeNavItem[] = [
-  { id: 'emp-home', label: 'Beranda', icon: Home },
-  { id: 'emp-attendance', label: 'Presensi', icon: ScanFace },
-  { id: 'emp-activity', label: 'Laporan Kegiatan', icon: ClipboardList },
-  { id: 'emp-leave', label: 'Cuti & Izin', icon: CalendarCheck2 },
-  { id: 'emp-contract', label: 'Kontrak & Slip', icon: Wallet },
-  { id: 'emp-signature', label: 'Menu TTD', icon: PenTool },
-  { id: 'emp-profile', label: 'Profil & Berkas', icon: IdCard },
+  {
+    id: 'emp-home',
+    label: 'Beranda',
+    shortLabel: 'Beranda',
+    subtitle: 'Ringkasan harian & presensi cepat',
+    icon: Home,
+  },
+  {
+    id: 'emp-work',
+    label: 'Aktivitas Kerja',
+    shortLabel: 'Aktivitas',
+    subtitle: 'Presensi biometrik & laporan kegiatan',
+    icon: Briefcase,
+  },
+  {
+    id: 'emp-leave',
+    label: 'Cuti & Izin',
+    shortLabel: 'Cuti',
+    subtitle: 'Pengajuan cuti, sakit SKD & kuota',
+    icon: CalendarCheck2,
+  },
+  {
+    id: 'emp-docs',
+    label: 'Dokumen & Profil',
+    shortLabel: 'Dokumen',
+    subtitle: 'Slip gaji, PKWT, TTD, BPJS & akun',
+    icon: FolderOpen,
+  },
 ];
-
-function getTimeOfDayGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 11) return 'Selamat Pagi';
-  if (hour < 15) return 'Selamat Siang';
-  if (hour < 18) return 'Selamat Sore';
-  return 'Selamat Malam';
-}
 
 function formatTodayDateLabel(): string {
   const now = new Date();
@@ -112,7 +125,10 @@ function formatTodayDateLabel(): string {
 }
 
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, store, onLogout }) => {
-  const [activeMenu, setActiveMenu] = useState<EmployeeMenuId>('emp-home');
+  const toast = useToast();
+  const [activeMenu, setActiveMenu] = useState<EmployeePrimaryMenuId>('emp-home');
+  const [workSubTab, setWorkSubTab] = useState<WorkSubTabId>('attendance');
+  const [docsSubTab, setDocsSubTab] = useState<DocsSubTabId>('contract');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Camera modal state
@@ -291,6 +307,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
     [store.payrollSlips, employee.id, employee.employeeCode]
   );
 
+  const myActivityReports = useMemo(
+    () =>
+      store.activityReports.filter(
+        (r) =>
+          r.employeeId === employee.id ||
+          r.employeeCode.toLowerCase() === employee.employeeCode.toLowerCase()
+      ),
+    [store.activityReports, employee.id, employee.employeeCode]
+  );
+
   const baseSalary = employee.salaryMonthly ?? 5350000;
   const hadirCount = myAttendanceLogs.filter((l) => l.status === 'Hadir').length;
   const telatCount = myAttendanceLogs.filter((l) => l.status === 'Telat').length;
@@ -300,8 +326,27 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
   const estimatedNetSalary =
     baseSalary - bpjsKesEmployeeDeduction - bpjsTkJhtDeduction - bpjsTkJpDeduction;
 
-  const selectMenu = (id: EmployeeMenuId) => {
-    setActiveMenu(id);
+  const selectMenu = (target: EmployeeMenuId) => {
+    if (target === 'emp-home') {
+      setActiveMenu('emp-home');
+    } else if (target === 'emp-work' || target === 'emp-attendance') {
+      setActiveMenu('emp-work');
+      setWorkSubTab('attendance');
+    } else if (target === 'emp-activity') {
+      setActiveMenu('emp-work');
+      setWorkSubTab('activity');
+    } else if (target === 'emp-leave') {
+      setActiveMenu('emp-leave');
+    } else if (target === 'emp-docs' || target === 'emp-contract') {
+      setActiveMenu('emp-docs');
+      setDocsSubTab('contract');
+    } else if (target === 'emp-signature') {
+      setActiveMenu('emp-docs');
+      setDocsSubTab('signature');
+    } else if (target === 'emp-profile') {
+      setActiveMenu('emp-docs');
+      setDocsSubTab('profile');
+    }
     setMobileSidebarOpen(false);
     setActionFeedback(null);
     setPkwtSignFeedback(null);
@@ -314,6 +359,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
     setSavedSigFeedback({ ok: res.ok, text: res.message });
     if (res.ok) {
       setSignSourceMode('saved');
+      toast.success(res.message, { title: 'TTD Tersimpan' });
+    } else {
+      toast.error(res.message);
     }
   };
 
@@ -324,17 +372,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
         ? employee.savedSignatureDataUrl
         : pkwtSignatureDataUrl;
     if (!effectiveSignature) {
-      setPkwtSignFeedback({
-        ok: false,
-        text: 'Silakan simpan tanda tangan di Menu TTD atau goreskan TTD pada kanvas terlebih dahulu.',
-      });
+      const msg =
+        'Silakan simpan tanda tangan di tab Tanda Tangan Digital atau goreskan TTD pada kanvas terlebih dahulu.';
+      setPkwtSignFeedback({ ok: false, text: msg });
+      toast.error(msg);
       return;
     }
     if (!pkwtConsentChecked) {
-      setPkwtSignFeedback({
-        ok: false,
-        text: 'Centang pernyataan persetujuan syarat & ketentuan PKWT setelah membaca isinya.',
-      });
+      const msg =
+        'Centang pernyataan persetujuan syarat & ketentuan PKWT setelah membaca isinya.';
+      setPkwtSignFeedback({ ok: false, text: msg });
+      toast.error(msg);
       return;
     }
     const res = store.signEmployeePkwtDigitally(
@@ -347,6 +395,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
     if (res.ok) {
       setPkwtSignatureDataUrl('');
       setPkwtConsentChecked(false);
+      toast.success(res.message, { title: 'PKWT Ditandatangani' });
+    } else {
+      toast.error(res.message);
     }
   };
 
@@ -416,7 +467,10 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
       },
       actorLabel
     );
-    setProfileSavedNotice('Perubahan profil, nomor BPJS, dan rekening berhasil disimpan & disinkronkan ke HR Admin.');
+    const savedMsg =
+      'Perubahan profil, nomor BPJS, dan rekening berhasil disimpan & disinkronkan ke HR Admin.';
+    setProfileSavedNotice(savedMsg);
+    toast.success(savedMsg, { title: 'Profil Diperbarui' });
   };
 
   const handleToggleSelfDocument = (docKey: keyof EmployeeDocumentsRecord) => {
@@ -431,23 +485,22 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
       },
       actorLabel
     );
+    toast.info('Status kelengkapan berkas berhasil diperbarui.');
   };
 
   const handleChangeSelfPassword = (e: React.FormEvent) => {
     e.preventDefault();
     setPinChangeFeedback(null);
     if (newPinInput.trim().length < 4) {
-      setPinChangeFeedback({
-        ok: false,
-        text: 'PIN / kata sandi baru minimal harus 4 karakter.',
-      });
+      const msg = 'PIN / kata sandi baru minimal harus 4 karakter.';
+      setPinChangeFeedback({ ok: false, text: msg });
+      toast.error(msg);
       return;
     }
     if (newPinInput.trim() !== confirmPinInput.trim()) {
-      setPinChangeFeedback({
-        ok: false,
-        text: 'Konfirmasi PIN / kata sandi baru tidak cocok.',
-      });
+      const msg = 'Konfirmasi PIN / kata sandi baru tidak cocok.';
+      setPinChangeFeedback({ ok: false, text: msg });
+      toast.error(msg);
       return;
     }
     const res = store.changeEmployeeOwnPassword(
@@ -461,8 +514,28 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
       setCurrentPinInput('');
       setNewPinInput('');
       setConfirmPinInput('');
+      toast.success(res.message, { title: 'PIN Diperbarui' });
+    } else {
+      toast.error(res.message);
     }
   };
+
+  const hasPendingPkwtSignature = Boolean(
+    pendingUnsignedContract || (employee.contractType === 'PKWT' && contractHistory.length === 0)
+  );
+
+  const activeHeaderSubtitle =
+    activeMenu === 'emp-work'
+      ? workSubTab === 'attendance'
+        ? 'Presensi Biometrik & Jadwal'
+        : 'Laporan Kegiatan (Kamera + GPS)'
+      : activeMenu === 'emp-docs'
+        ? docsSubTab === 'contract'
+          ? 'Slip Gaji & Kontrak PKWT'
+          : docsSubTab === 'signature'
+            ? 'Tanda Tangan Digital'
+            : 'Profil, BPJS & Berkas'
+        : activeMenuItem.label;
 
   const renderSidebarNav = () => (
     <div className="flex flex-col h-full bg-[#102B69] text-white">
@@ -490,7 +563,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
         </p>
       </div>
 
-      <nav aria-label="Menu Portal Karyawan" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+      <nav aria-label="Menu Portal Karyawan" className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
         {EMPLOYEE_MENU_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeMenu === item.id;
@@ -498,31 +571,43 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
             <button
               key={item.id}
               type="button"
+              data-testid={`emp-nav-${item.id}`}
               onClick={() => selectMenu(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium rounded-[4px] transition-colors duration-150 cursor-pointer text-left ${
+              className={`w-full flex items-center justify-between gap-3 px-3 py-3 text-sm font-medium rounded-[6px] transition-colors duration-150 cursor-pointer text-left ${
                 isActive
                   ? 'bg-[#1468E8] text-white font-semibold'
                   : 'text-[#EAF2FF]/85 hover:bg-white/10 hover:text-white'
               }`}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-3 min-w-0">
                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
+                <span className="min-w-0">
+                  <span className="block truncate leading-tight">{item.label}</span>
+                  <span
+                    className={`block text-[11px] truncate mt-0.5 font-normal ${
+                      isActive ? 'text-white/80' : 'text-[#EAF2FF]/60'
+                    }`}
+                  >
+                    {item.subtitle}
+                  </span>
+                </span>
               </span>
               {item.id === 'emp-leave' && myAlphaAlerts.length > 0 && (
                 <span className="text-[11px] font-bold text-[#FF7A1A] tabular-nums shrink-0">
                   {myAlphaAlerts.length}
                 </span>
               )}
-              {item.id === 'emp-attendance' && !isFaceEnrolled && (
-                <span className="text-[10px] font-bold text-[#FF7A1A] shrink-0">Wajib Daftar</span>
+              {item.id === 'emp-work' && !isFaceEnrolled && (
+                <span className="text-[10px] font-bold text-[#FFD4B3] shrink-0 whitespace-nowrap">
+                  Wajib
+                </span>
               )}
-              {item.id === 'emp-signature' &&
-                (pendingUnsignedContract ||
-                  (employee.contractType === 'PKWT' && contractHistory.length === 0)) && (
-                  <span className="text-[10px] font-bold text-[#FF7A1A] shrink-0">TTD PKWT</span>
-                )}
+              {item.id === 'emp-docs' && hasPendingPkwtSignature && (
+                <span className="text-[10px] font-bold text-[#FFD4B3] shrink-0 whitespace-nowrap">
+                  TTD
+                </span>
+              )}
             </button>
           );
         })}
@@ -587,7 +672,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
                 <span className="font-semibold text-[#102B69]">{activeMenuItem.label}</span>
               </p>
               <h1 className="text-base sm:text-lg font-bold text-[#102B69] truncate">
-                {activeMenuItem.label}
+                {activeHeaderSubtitle}
               </h1>
             </div>
           </div>
@@ -624,7 +709,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1280px] w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1280px] w-full mx-auto space-y-6">
           {actionFeedback && (
             <div
               role="status"
@@ -648,387 +733,104 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
           )}
 
           {/* =============================================================== */}
-          {/* MENU 1: BERANDA KARYAWAN (DENGAN CARD SAPAAN)                    */}
+          {/* MENU 1: BERANDA KARYAWAN (REDESIGNED COMMAND CENTER)            */}
           {/* =============================================================== */}
           {activeMenu === 'emp-home' && (
-            <div className="space-y-6">
-              {/* HERO CARD SAPAAN */}
-              <section
-                aria-label="Card Sapaan Karyawan"
-                className="bg-[#102B69] text-white border border-[#102B69] rounded-[6px] p-6 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
-              >
-                <div className="lg:col-span-8 space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#EAF2FF]">
-                    <span className="px-2 py-0.5 bg-white/10 border border-white/20 rounded-[4px] tabular-nums">
-                      NIK {employee.employeeCode}
-                    </span>
-                    <span className="px-2 py-0.5 bg-white/10 border border-white/20 rounded-[4px]">
-                      {employee.employmentType}
-                    </span>
-                    <span className="px-2 py-0.5 bg-[#FF7A1A]/20 border border-[#FF7A1A]/50 text-[#FFD4B3] rounded-[4px]">
-                      {employee.status}
-                    </span>
-                    {eocIndicator.isExpiring && (
-                      <span className="px-2 py-0.5 bg-[#DC3545]/25 border border-[#FCA5A5]/60 text-[#FECACA] rounded-[4px]">
-                        {eocIndicator.badgeLabel}
-                      </span>
-                    )}
-                  </div>
-
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-                      {getTimeOfDayGreeting()}, {employee.fullName}
-                    </h2>
-                    <p className="text-xs sm:text-sm text-[#EAF2FF]/85 mt-1">
-                      {employee.position} · Penempatan:{' '}
-                      <strong className="text-white">{employee.entityName}</strong>
-                      {employee.placementName ? ` · Cabang ${employee.placementName}` : ''}
-                      {employee.placementArea ? ` (${employee.placementArea})` : ''}
-                    </p>
-                    {employee.placementMapsUrl && isValidMapsUrl(employee.placementMapsUrl) && (
-                      <a
-                        href={employee.placementMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#93C5FD] hover:text-white mt-1.5"
-                      >
-                        <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Buka Titik Penempatan di Google Maps</span>
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      </a>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#EAF2FF]/85 pt-1 tabular-nums">
-                    <span>
-                      Jadwal Hari Ini ({workSchedule.policySourceLabel}):{' '}
-                      <strong className="text-white">
-                        {workSchedule.checkInTime} – {workSchedule.checkOutTime} WIB
-                      </strong>{' '}
-                      (Toleransi {workSchedule.lateToleranceMinutes} mnt · {workSchedule.workDays})
-                    </span>
-                    <span>
-                      Kontrak ({contractSequenceLabel}):{' '}
-                      <strong className="text-white">
-                        {employee.contractType === 'PKWTT'
-                          ? 'Karyawan Tetap'
-                          : contractDaysRemaining !== null
-                            ? `Sisa ${contractDaysRemaining} hari (${formatIndonesianDate(
-                                employee.contractEndDate
-                              )})`
-                            : formatIndonesianDate(employee.contractEndDate)}
-                      </strong>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Card Sapaan Right Action Column */}
-                <div className="lg:col-span-4 bg-white/10 border border-white/20 rounded-[6px] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#EAF2FF]/80 font-medium">Biometrik Wajah</span>
-                    <span
-                      className={`font-bold ${
-                        isFaceEnrolled ? 'text-[#86EFAC]' : 'text-[#FFD4B3]'
-                      }`}
-                    >
-                      {isFaceEnrolled ? 'Terdaftar' : 'Wajib Registrasi'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                    <span className="text-[#EAF2FF]/80 font-medium">Presensi ({todayLabel})</span>
-                    <span className="font-bold text-white">
-                      {todayAttendance
-                        ? `${todayAttendance.checkIn} / ${todayAttendance.checkOut}`
-                        : 'Belum Clock-In'}
-                    </span>
-                  </div>
-
-                  {!isFaceEnrolled ? (
-                    <button
-                      type="button"
-                      onClick={() => setCameraMode('enroll')}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#FF7A1A] hover:bg-[#E06810] rounded-[4px] transition-colors cursor-pointer"
-                    >
-                      <ScanFace className="w-4 h-4" aria-hidden="true" />
-                      <span>Registrasi Wajah Wajib Dulu</span>
-                    </button>
-                  ) : !todayAttendance || todayAttendance.checkIn === '—' ? (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAttendanceCamera('checkin')}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#16A36A] hover:bg-[#128557] rounded-[4px] transition-colors cursor-pointer"
-                    >
-                      <Camera className="w-4 h-4" aria-hidden="true" />
-                      <span>Clock-In Wajah Live</span>
-                    </button>
-                  ) : todayAttendance.checkOut === '—' ? (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAttendanceCamera('checkout')}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#1468E8] hover:bg-[#0E56C5] rounded-[4px] transition-colors cursor-pointer"
-                    >
-                      <Camera className="w-4 h-4" aria-hidden="true" />
-                      <span>Clock-Out Wajah Live</span>
-                    </button>
-                  ) : (
-                    <div className="w-full py-2 text-center text-xs font-bold text-[#86EFAC] border border-[#86EFAC]/40 rounded-[4px]">
-                      Clock-In &amp; Clock-Out Hari Ini Selesai
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Mandatory Face Biometric Reminder if unenrolled */}
-              {!isFaceEnrolled && (
-                <div
-                  role="alert"
-                  className="bg-[#FFF8EB] border border-[#F59E0B]/45 rounded-[6px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3">
-                    <AlertTriangle className="w-5 h-5 text-[#B87D00] shrink-0 mt-0.5" aria-hidden="true" />
-                    <div>
-                      <p className="text-sm font-bold text-[#102B69]">
-                        Registrasi Wajah Wajib Diselesaikan Sebelum Absen
-                      </p>
-                      <p className="text-xs text-[#64748B] mt-0.5">
-                        Untuk mencegah titip absen atau pemakaian pas foto/gambar, Anda wajib
-                        mendaftarkan wajah asli melalui kamera langsung sekali sebelum tombol
-                        Clock-In/Out dibuka.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setCameraMode('enroll')}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Daftar Wajah Sekarang
-                  </button>
-                </div>
-              )}
-
-              {/* Pending Digital PKWT Signature Reminder (Single Callout -> Menu TTD) */}
-              {(pendingUnsignedContract ||
-                (employee.contractType === 'PKWT' && contractHistory.length === 0)) && (
-                <div
-                  role="alert"
-                  data-testid="emp-pending-pkwt-alert"
-                  className="bg-[#EAF2FF] border border-[#1468E8]/40 rounded-[6px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3">
-                    <PenTool className="w-5 h-5 text-[#1468E8] shrink-0 mt-0.5" aria-hidden="true" />
-                    <div>
-                      <p className="text-sm font-bold text-[#102B69]">
-                        {pendingUnsignedContract?.sequenceLabel ?? 'PKWT Ke-1'} (
-                        {pendingUnsignedContract?.contractNumber ?? myContract.contractNumber}) Menunggu TTD Anda
-                      </p>
-                      <p className="text-xs text-[#64748B] mt-0.5">
-                        Periode{' '}
-                        {formatIndonesianDate(
-                          pendingUnsignedContract?.startDate ?? employee.joinDate
-                        )}{' '}
-                        –{' '}
-                        {pendingUnsignedContract?.endDate || employee.contractEndDate
-                          ? formatIndonesianDate(
-                              pendingUnsignedContract?.endDate ?? employee.contractEndDate
-                            )
-                          : 'Tetap'}
-                        . Silakan tinjau &amp; baca isi kontrak kerja terlebih dahulu di Menu TTD sebelum menyetujui &amp; membubuhkan tanda tangan digital.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => selectMenu('emp-signature')}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Buka Menu TTD
-                  </button>
-                </div>
-              )}
-
-              {/* 4 KPI Summary Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Kepesertaan BPJS Kesehatan</p>
-                  <p className="text-base font-extrabold text-[#102B69] font-mono tabular-nums mt-1.5">
-                    {employee.bpjsKesehatanNumber || 'Belum didaftarkan'}
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-1">
-                    {employee.bpjsKesehatanNumber ? 'Aktif · JKN-KIS' : 'Lengkapi di menu Profil'}
-                  </p>
-                </div>
-
-                <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">BPJS Ketenagakerjaan (KPJ)</p>
-                  <p className="text-base font-extrabold text-[#102B69] font-mono tabular-nums mt-1.5">
-                    {employee.bpjsKetenagakerjaanNumber || 'Belum didaftarkan'}
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-1">
-                    {employee.bpjsKetenagakerjaanNumber
-                      ? 'Aktif · JHT, JKK, JKM & JP'
-                      : 'Lengkapi di menu Profil'}
-                  </p>
-                </div>
-
-                <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Sisa Kuota Cuti Tahunan</p>
-                  <p className="text-2xl font-extrabold text-[#1468E8] tabular-nums mt-1">
-                    {remainingAnnualLeave} / {store.policy.annualLeaveQuota} Hari
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-1">
-                    Alur: {store.policy.leaveApprovalFlow}
-                  </p>
-                </div>
-
-                <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-5">
-                  <p className="text-xs font-semibold text-[#64748B]">Kelengkapan 11 Berkas</p>
-                  <p className="text-2xl font-extrabold text-[#16A36A] tabular-nums mt-1">
-                    {docProgress.completed} / {docProgress.total}
-                  </p>
-                  <p className="text-xs text-[#64748B] mt-1">
-                    Terintegrasi otomatis dengan HR Admin
-                  </p>
-                </div>
-              </div>
-
-              {/* Recent Attendance + Leave Summary */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <section className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-[6px] overflow-hidden">
-                  <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-bold text-[#102B69]">
-                        Riwayat Presensi Terakhir Anda
-                      </h3>
-                      <p className="text-xs text-[#64748B] mt-0.5">
-                        Sinkron real-time dengan laporan kehadiran HR &amp; Klien
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => selectMenu('emp-attendance')}
-                      className="text-xs font-semibold text-[#1468E8] hover:underline cursor-pointer"
-                    >
-                      Buka Presensi
-                    </button>
-                  </div>
-                  <div className="divide-y divide-[#E2E8F0]">
-                    {myAttendanceLogs.slice(0, 4).map((log) => (
-                      <div
-                        key={log.id}
-                        className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <p className="font-bold text-[#102B69] tabular-nums">{log.dateLabel}</p>
-                          <p className="text-[#64748B] mt-0.5">{log.locationUsed}</p>
-                        </div>
-                        <div className="text-right tabular-nums">
-                          <p className="font-semibold text-[#172033]">
-                            {log.checkIn} – {log.checkOut}
-                          </p>
-                          <p
-                            className={`font-bold mt-0.5 ${
-                              log.status === 'Hadir'
-                                ? 'text-[#16A36A]'
-                                : log.status === 'Telat'
-                                  ? 'text-[#B87D00]'
-                                  : 'text-[#1468E8]'
-                            }`}
-                          >
-                            {log.status}
-                            {log.faceVerified ? ` · Wajah ${log.faceMatchScore ?? 95}%` : ''}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
-                    {myAttendanceLogs.length === 0 && (
-                      <p className="p-6 text-xs text-[#64748B]">
-                        Belum ada catatan presensi tercatat.
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                <section className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-[6px] p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[#102B69]">Akses Cepat Layanan Mandiri</h3>
-                    <Building2 className="w-4 h-4 text-[#1468E8]" aria-hidden="true" />
-                  </div>
-                  <div className="space-y-2.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => selectMenu('emp-contract')}
-                      className="w-full p-3 bg-[#F5F7FA] hover:bg-[#EAF2FF] border border-[#E2E8F0] rounded-[4px] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
-                    >
-                      <span className="font-semibold text-[#102B69]">
-                        Lihat &amp; Unduh Kontrak PKWT + Slip Gaji
-                      </span>
-                      <FileText className="w-4 h-4 text-[#1468E8] shrink-0" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectMenu('emp-activity')}
-                      className="w-full p-3 bg-[#F5F7FA] hover:bg-[#EAF2FF] border border-[#E2E8F0] rounded-[4px] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
-                    >
-                      <span className="font-semibold text-[#102B69]">
-                        Catat / Update Laporan Kegiatan Kerja
-                      </span>
-                      <ClipboardList className="w-4 h-4 text-[#1468E8] shrink-0" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectMenu('emp-leave')}
-                      className="w-full p-3 bg-[#F5F7FA] hover:bg-[#EAF2FF] border border-[#E2E8F0] rounded-[4px] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
-                    >
-                      <span className="font-semibold text-[#102B69]">
-                        Ajukan Cuti / Izin atau Klarifikasi Alpha
-                      </span>
-                      <CalendarCheck2
-                        className="w-4 h-4 text-[#1468E8] shrink-0"
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectMenu('emp-profile')}
-                      className="w-full p-3 bg-[#F5F7FA] hover:bg-[#EAF2FF] border border-[#E2E8F0] rounded-[4px] flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
-                    >
-                      <span className="font-semibold text-[#102B69]">
-                        Perbarui No. BPJS, Rekening &amp; Kontak Darurat
-                      </span>
-                      <IdCard className="w-4 h-4 text-[#1468E8] shrink-0" aria-hidden="true" />
-                    </button>
-                  </div>
-                </section>
-              </div>
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* MENU: LAPORAN & UPDATE KEGIATAN KARYAWAN                        */}
-          {/* =============================================================== */}
-          {activeMenu === 'emp-activity' && (
-            <EmployeeActivityPanel
+            <EmployeeHomeView
               employee={employee}
-              reports={store.activityReports}
-              onSubmitReport={(input) =>
-                store.submitEmployeeActivityReport(employee.id, input, actorLabel)
-              }
-              onUpdateReport={(reportId, input) =>
-                store.updateEmployeeActivityReport(reportId, employee.id, input, actorLabel)
-              }
+              workSchedule={workSchedule}
+              todayLabel={todayLabel}
+              todayAttendance={todayAttendance}
+              isFaceEnrolled={isFaceEnrolled}
+              eocIndicator={eocIndicator}
+              contractSequenceLabel={contractSequenceLabel}
+              contractDaysRemaining={contractDaysRemaining}
+              pendingUnsignedContract={pendingUnsignedContract}
+              contractHistoryCount={contractHistory.length}
+              activeContractNumber={myContract.contractNumber}
+              remainingAnnualLeave={remainingAnnualLeave}
+              annualLeaveQuota={store.policy.annualLeaveQuota}
+              leaveApprovalFlow={store.policy.leaveApprovalFlow}
+              docProgress={docProgress}
+              myAttendanceLogs={myAttendanceLogs}
+              myLeaves={myLeaves}
+              myActivityReports={myActivityReports}
+              myPublishedSlips={myPublishedSlips}
+              estimatedNetSalary={estimatedNetSalary}
+              hadirCount={hadirCount}
+              telatCount={telatCount}
+              onOpenCamera={(mode) => {
+                if (mode === 'enroll') {
+                  setCameraMode('enroll');
+                } else {
+                  handleOpenAttendanceCamera(mode);
+                }
+              }}
+              onOpenSlipModal={(slip) => setSelectedSlipModal(slip)}
+              onNavigate={(target) => selectMenu(target)}
             />
           )}
 
           {/* =============================================================== */}
-          {/* MENU 2: PRESENSI & JADWAL SAYA (STRICT FACE ANTI-SPOOF GATE)     */}
+          {/* MENU 2: AKTIVITAS KERJA (SUB-TAB: PRESENSI | LAPORAN KEGIATAN)  */}
           {/* =============================================================== */}
-          {activeMenu === 'emp-attendance' && (
+          {activeMenu === 'emp-work' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Gate Status & Biometric Action Card */}
-                <section className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-[6px] p-6 space-y-5">
+              <div
+                role="tablist"
+                aria-label="Sub-menu Aktivitas Kerja"
+                className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8F0] rounded-[6px]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workSubTab === 'attendance'}
+                  data-testid="emp-work-tab-attendance"
+                  onClick={() => setWorkSubTab('attendance')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    workSubTab === 'attendance'
+                      ? 'bg-[#102B69] text-white'
+                      : 'text-[#64748B] hover:text-[#102B69] hover:bg-[#F5F7FA]'
+                  }`}
+                >
+                  <ScanFace className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Presensi Biometrik</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workSubTab === 'activity'}
+                  data-testid="emp-work-tab-activity"
+                  onClick={() => setWorkSubTab('activity')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    workSubTab === 'activity'
+                      ? 'bg-[#102B69] text-white'
+                      : 'text-[#64748B] hover:text-[#102B69] hover:bg-[#F5F7FA]'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Laporan Kegiatan ({myActivityReports.length})</span>
+                </button>
+              </div>
+
+              {workSubTab === 'activity' && (
+                <EmployeeActivityPanel
+                  employee={employee}
+                  reports={store.activityReports}
+                  onSubmitReport={(input) =>
+                    store.submitEmployeeActivityReport(employee.id, input, actorLabel)
+                  }
+                  onUpdateReport={(reportId, input) =>
+                    store.updateEmployeeActivityReport(reportId, employee.id, input, actorLabel)
+                  }
+                />
+              )}
+
+              {workSubTab === 'attendance' && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    {/* Gate Status & Biometric Action Card */}
+                    <section className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-[6px] p-6 space-y-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-bold text-[#102B69]">
@@ -1288,6 +1090,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
                   </table>
                 </div>
               </section>
+                </div>
+              )}
             </div>
           )}
 
@@ -1408,10 +1212,67 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
           )}
 
           {/* =============================================================== */}
-          {/* MENU 4: KONTRAK PKWT & SLIP                                      */}
+          {/* MENU 4: DOKUMEN & PROFIL (SLIP & KONTRAK | TTD | PROFIL & BPJS) */}
           {/* =============================================================== */}
-          {activeMenu === 'emp-contract' && (
+          {activeMenu === 'emp-docs' && (
             <div className="space-y-6">
+              <div
+                role="tablist"
+                aria-label="Sub-menu Dokumen dan Profil"
+                className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-[#E2E8F0] rounded-[6px]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={docsSubTab === 'contract'}
+                  data-testid="emp-docs-tab-contract"
+                  onClick={() => setDocsSubTab('contract')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    docsSubTab === 'contract'
+                      ? 'bg-[#102B69] text-white'
+                      : 'text-[#64748B] hover:text-[#102B69] hover:bg-[#F5F7FA]'
+                  }`}
+                >
+                  <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Slip Gaji &amp; Kontrak</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={docsSubTab === 'signature'}
+                  data-testid="emp-docs-tab-signature"
+                  onClick={() => setDocsSubTab('signature')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    docsSubTab === 'signature'
+                      ? 'bg-[#102B69] text-white'
+                      : 'text-[#64748B] hover:text-[#102B69] hover:bg-[#F5F7FA]'
+                  }`}
+                >
+                  <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    Tanda Tangan Digital
+                    {hasPendingPkwtSignature ? ' · Menunggu' : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={docsSubTab === 'profile'}
+                  data-testid="emp-docs-tab-profile"
+                  onClick={() => setDocsSubTab('profile')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-[4px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    docsSubTab === 'profile'
+                      ? 'bg-[#102B69] text-white'
+                      : 'text-[#64748B] hover:text-[#102B69] hover:bg-[#F5F7FA]'
+                  }`}
+                >
+                  <IdCard className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Profil, BPJS &amp; Berkas</span>
+                </button>
+              </div>
+
+              {docsSubTab === 'contract' && (
+                <div className="space-y-6">
               {/* Contract Summary & PDF */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <section className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-[6px] p-6 space-y-5">
@@ -1760,14 +1621,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
                   </div>
                 )}
               </section>
-            </div>
-          )}
+                </div>
+              )}
 
-          {/* =============================================================== */}
-          {/* MENU 4B: MENU TTD (SPESIMEN TTD PRIBADI + TTD PKWT / PERPANJANGAN) */}
-          {/* =============================================================== */}
-          {activeMenu === 'emp-signature' && (
-            <div className="space-y-6">
+              {/* SUB-TAB: TANDA TANGAN DIGITAL (SPESIMEN + TTD PKWT / PERPANJANGAN) */}
+              {docsSubTab === 'signature' && (
+                <div className="space-y-6">
               {/* 1. Saved Personal Digital Signature Specimen */}
               <section
                 aria-label="Pengaturan Tanda Tangan Digital Saya"
@@ -2070,14 +1929,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
                   )}
                 </div>
               </section>
-            </div>
-          )}
+                </div>
+              )}
 
-          {/* =============================================================== */}
-          {/* MENU 5: PROFIL, BPJS & DOKUMEN                                   */}
-          {/* =============================================================== */}
-          {activeMenu === 'emp-profile' && (
-            <div className="space-y-6">
+              {/* SUB-TAB: PROFIL, BPJS & BERKAS */}
+              {docsSubTab === 'profile' && (
+                <div className="space-y-6">
               {/* Biometric Card */}
               <section className="bg-white border border-[#E2E8F0] rounded-[6px] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
@@ -2623,9 +2480,37 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
                   })}
                 </div>
               </section>
+                </div>
+              )}
             </div>
           )}
         </main>
+
+        {/* Mobile Bottom Navigation Bar (4 Primary Menus, Thumb-Friendly) */}
+        <nav
+          aria-label="Navigasi Bawah Portal Karyawan"
+          data-testid="employee-mobile-bottom-nav"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-white border-t border-[#E2E8F0] grid grid-cols-4"
+        >
+          {EMPLOYEE_MENU_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeMenu === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectMenu(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isActive ? 'text-[#1468E8]' : 'text-[#64748B] hover:text-[#102B69]'
+                }`}
+              >
+                <Icon className="w-5 h-5" aria-hidden="true" />
+                <span className="truncate">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* Live Face Enrollment / Anti-Spoof Attendance Camera Modal */}
@@ -2639,10 +2524,10 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
           onCompleteEnrollment={(descriptor, snapshot) => {
             store.enrollEmployeeFace(employee.id, descriptor, snapshot, actorLabel);
             setCameraMode(null);
-            setActionFeedback({
-              ok: true,
-              text: 'Registrasi biometrik wajah berhasil! Sekarang Anda dapat melakukan Clock-In / Clock-Out menggunakan wajah asli Anda.',
-            });
+            const msg =
+              'Registrasi biometrik wajah berhasil! Sekarang Anda dapat melakukan Clock-In / Clock-Out menggunakan wajah asli Anda.';
+            setActionFeedback({ ok: true, text: msg });
+            toast.success(msg, { title: 'Wajah Terdaftar' });
           }}
           onCompleteAttendance={(payload) => {
             const modeType = cameraMode === 'checkout' ? 'checkout' : 'checkin';
@@ -2655,6 +2540,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({ user, stor
             if (res.ok) {
               setCameraMode(null);
               setActionFeedback({ ok: true, text: res.message });
+              toast.success(res.message, {
+                title: modeType === 'checkin' ? 'Clock-In Tercatat' : 'Clock-Out Tercatat',
+              });
             }
             return res;
           }}

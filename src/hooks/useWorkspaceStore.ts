@@ -80,15 +80,18 @@ import {
   type MasterAdminUser,
 } from '../utils/validation';
 import {
+  INITIAL_CLIENT_PAYROLL_RULES,
   INITIAL_PAYROLL_TARIFFS,
   type PayrollPeriodRun,
   type PayrollSlipEditableInput,
   type PayrollSlipRecord,
   type PayrollTariffConfig,
+  buildPayrollRunKey,
   buildSlipUniqueKey,
   computePayrollSlip,
   formatPayrollPeriodLabel,
   isEmployeeEligibleForPayrollRun,
+  resolveClientPayrollRule,
   summarizePayrollPeriodRun,
   upsertPayrollSlipsIdempotent,
 } from '../utils/payrollCalculator';
@@ -217,12 +220,24 @@ export function useWorkspaceStore() {
   const [applications, setApplications] = useState<JobApplicationRecord[]>(
     initial.applications ?? INITIAL_JOB_APPLICATIONS
   );
-  const [payrollTariffs, setPayrollTariffs] = useState<PayrollTariffConfig>(() => ({
-    ...INITIAL_PAYROLL_TARIFFS,
-    ...(initial.payrollTariffs ?? {}),
-    regionalTiers:
-      initial.payrollTariffs?.regionalTiers ?? INITIAL_PAYROLL_TARIFFS.regionalTiers,
-  }));
+  const [payrollTariffs, setPayrollTariffs] = useState<PayrollTariffConfig>(() => {
+    const savedRules =
+      initial.payrollTariffs?.clientRules && initial.payrollTariffs.clientRules.length > 0
+        ? initial.payrollTariffs.clientRules
+        : INITIAL_CLIENT_PAYROLL_RULES;
+    const tempTariffs: PayrollTariffConfig = {
+      ...INITIAL_PAYROLL_TARIFFS,
+      ...(initial.payrollTariffs ?? {}),
+      clientRules: savedRules,
+    };
+    return {
+      ...INITIAL_PAYROLL_TARIFFS,
+      ...(initial.payrollTariffs ?? {}),
+      regionalTiers:
+        initial.payrollTariffs?.regionalTiers ?? INITIAL_PAYROLL_TARIFFS.regionalTiers,
+      clientRules: savedRules.map((r) => resolveClientPayrollRule(r.entityName, tempTariffs)),
+    };
+  });
   const [payrollSlips, setPayrollSlips] = useState<PayrollSlipRecord[]>(() => {
     if (initial.payrollSlips && initial.payrollSlips.length > 0) {
       return initial.payrollSlips;
@@ -581,16 +596,27 @@ export function useWorkspaceStore() {
       );
     }
     if (found.title.startsWith('Pengesahan Payroll Periode ')) {
-      const targetPeriod = found.title
+      const matchedRunByApproval = payrollRuns.find((r) => r.approvalRequestId === found.id);
+      const titleParts = found.title
         .replace('Pengesahan Payroll Periode ', '')
-        .split('·')[0]
-        .trim();
+        .split('·')
+        .map((p) => p.trim());
+      const targetPeriod = matchedRunByApproval?.period || titleParts[0];
+      const targetScope =
+        matchedRunByApproval?.entityScope ||
+        (titleParts.length >= 3 ? titleParts[1] : 'Semua');
+      const targetRunKey = buildPayrollRunKey(targetPeriod, targetScope);
       const nowStamp = `Hari ini · ${String(new Date().getHours()).padStart(2, '0')}:${String(
         new Date().getMinutes()
       ).padStart(2, '0')}`;
-      const periodSlips = payrollSlips.filter((s) => s.period === targetPeriod);
+
+      const matchesSlipScope = (s: PayrollSlipRecord) =>
+        s.period === targetPeriod &&
+        (targetScope === 'Semua' ? s.status !== 'Disetujui' : s.entityName === targetScope);
+
+      const periodSlips = payrollSlips.filter(matchesSlipScope);
       const approvedSlips: PayrollSlipRecord[] = payrollSlips.map((s) =>
-        s.period === targetPeriod
+        matchesSlipScope(s)
           ? {
               ...s,
               status: 'Disetujui',
@@ -620,35 +646,47 @@ export function useWorkspaceStore() {
         );
       }
       setPayrollRuns((prev) => {
-        const existingRun = prev.find((r) => r.period === targetPeriod);
-        const updatedRun = summarizePayrollPeriodRun(targetPeriod, approvedSlips, {
-          ...(existingRun ?? {
-            period: targetPeriod,
-            periodLabel: formatPayrollPeriodLabel(targetPeriod),
+        const existingRun = prev.find(
+          (r) => (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) === targetRunKey
+        );
+        const updatedRun = summarizePayrollPeriodRun(
+          targetPeriod,
+          approvedSlips,
+          {
+            ...(existingRun ?? {
+              runKey: targetRunKey,
+              period: targetPeriod,
+              periodLabel: formatPayrollPeriodLabel(targetPeriod),
+              entityScope: targetScope,
+              status: 'Disetujui',
+              locked: true,
+              totalEmployees: periodSlips.length,
+              totalGross: 0,
+              totalCompensation: 0,
+              totalBpjsEmployee: 0,
+              totalPph21: 0,
+              totalDeductions: 0,
+              totalThp: 0,
+              totalCompanyCost: 0,
+              sourceSummary: 'Dihitung Aplikasi',
+            }),
             status: 'Disetujui',
             locked: true,
-            totalEmployees: periodSlips.length,
-            totalGross: 0,
-            totalCompensation: 0,
-            totalBpjsEmployee: 0,
-            totalPph21: 0,
-            totalDeductions: 0,
-            totalThp: 0,
-            totalCompanyCost: 0,
-            sourceSummary: 'Dihitung Aplikasi',
-          }),
-          status: 'Disetujui',
-          locked: true,
-          approvedBy: actorLabel,
-          approvedAt: nowStamp,
-        });
-        const others = prev.filter((r) => r.period !== targetPeriod);
+            approvedBy: actorLabel,
+            approvedAt: nowStamp,
+          },
+          targetScope
+        );
+        const others = prev.filter(
+          (r) => (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) !== targetRunKey
+        );
         return [updatedRun, ...others];
       });
+      const scopeBadge = targetScope === 'Semua' ? 'Semua Unit & Klien' : targetScope;
       pushNotification({
         type: 'payroll-approved',
-        title: `Payroll Periode ${formatPayrollPeriodLabel(targetPeriod)} Disetujui`,
-        message: `Disahkan oleh ${actorLabel}. Periode terkunci & ${periodSlips.length} Slip Gaji resmi diterbitkan ke Portal Karyawan.`,
+        title: `Payroll ${scopeBadge} (${formatPayrollPeriodLabel(targetPeriod)}) Disetujui`,
+        message: `Disahkan oleh ${actorLabel}. Batch terkunci & ${periodSlips.length} Slip Gaji resmi diterbitkan ke Portal Karyawan.`,
         targetMenu: 'pay-run',
         entityName: found.entityName,
         recipientRole: 'payroll',
@@ -657,7 +695,7 @@ export function useWorkspaceStore() {
         pushNotification({
           type: 'payslip-published',
           title: `Slip Gaji ${slip.periodLabel} Tersedia`,
-          message: `Slip gaji periode ${slip.periodLabel} telah disetujui Master Admin. Lihat rincian & unduh PDF di menu Kontrak & Slip.`,
+          message: `Slip gaji periode ${slip.periodLabel}${slip.cutoffLabel ? ` (Cut-Off ${slip.cutoffLabel})` : ''} telah disetujui Master Admin. Lihat rincian & unduh PDF di menu Kontrak & Slip.`,
           targetMenu: 'emp-contract',
           employeeCode: slip.employeeCode,
           entityName: slip.entityName,
@@ -704,17 +742,28 @@ export function useWorkspaceStore() {
       });
     }
     if (found.title.startsWith('Pengesahan Payroll Periode ')) {
-      const targetPeriod = found.title
+      const matchedRunByApproval = payrollRuns.find((r) => r.approvalRequestId === found.id);
+      const titleParts = found.title
         .replace('Pengesahan Payroll Periode ', '')
-        .split('·')[0]
-        .trim();
+        .split('·')
+        .map((p) => p.trim());
+      const targetPeriod = matchedRunByApproval?.period || titleParts[0];
+      const targetScope =
+        matchedRunByApproval?.entityScope ||
+        (titleParts.length >= 3 ? titleParts[1] : 'Semua');
+      const targetRunKey = buildPayrollRunKey(targetPeriod, targetScope);
+
       const updatedSlips: PayrollSlipRecord[] = payrollSlips.map((s) =>
-        s.period === targetPeriod ? { ...s, status: 'Ditolak' } : s
+        s.period === targetPeriod &&
+        s.status !== 'Disetujui' &&
+        (targetScope === 'Semua' || s.entityName === targetScope)
+          ? { ...s, status: 'Ditolak' }
+          : s
       );
       setPayrollSlips(updatedSlips);
       setPayrollRuns((prev) =>
         prev.map((r) =>
-          r.period === targetPeriod
+          (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) === targetRunKey
             ? {
                 ...r,
                 status: 'Ditolak',
@@ -724,9 +773,10 @@ export function useWorkspaceStore() {
             : r
         )
       );
+      const scopeBadge = targetScope === 'Semua' ? 'Semua Unit & Klien' : targetScope;
       pushNotification({
         type: 'payroll-rejected',
-        title: `Payroll Periode ${formatPayrollPeriodLabel(targetPeriod)} Ditolak`,
+        title: `Payroll ${scopeBadge} (${formatPayrollPeriodLabel(targetPeriod)}) Ditolak`,
         message: `Perlu revisi sebelum diajukan ulang (${actorLabel}).`,
         targetMenu: 'pay-run',
         entityName: found.entityName,
@@ -1932,30 +1982,134 @@ export function useWorkspaceStore() {
     );
   };
 
+  const normalizePayrollScope = (entityScope?: string): string => {
+    if (!entityScope || entityScope.trim() === '' || entityScope.trim() === 'Semua') {
+      return 'Semua';
+    }
+    return entityScope.trim();
+  };
+
+  const findRunByPeriodAndScope = (
+    runs: PayrollPeriodRun[],
+    period: string,
+    entityScope?: string
+  ): PayrollPeriodRun | undefined => {
+    const scope = normalizePayrollScope(entityScope);
+    const key = buildPayrollRunKey(period, scope);
+    return runs.find((r) => (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) === key);
+  };
+
+  const isScopeLockedForPeriod = (period: string, entityScope?: string): boolean => {
+    const globalRun = findRunByPeriodAndScope(payrollRuns, period, 'Semua');
+    if (globalRun?.locked || globalRun?.status === 'Disetujui') return true;
+    const scope = normalizePayrollScope(entityScope);
+    if (scope !== 'Semua') {
+      const entityRun = findRunByPeriodAndScope(payrollRuns, period, scope);
+      if (entityRun?.locked || entityRun?.status === 'Disetujui') return true;
+    }
+    return false;
+  };
+
+  const upsertPayrollRunSummary = (
+    period: string,
+    nextSlips: PayrollSlipRecord[],
+    entityScope?: string,
+    override?: Partial<PayrollPeriodRun>
+  ) => {
+    const scope = normalizePayrollScope(entityScope);
+    const runKey = buildPayrollRunKey(period, scope);
+    setPayrollRuns((prev) => {
+      const existingRun = prev.find(
+        (r) => (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) === runKey
+      );
+      const nextRun = summarizePayrollPeriodRun(
+        period,
+        nextSlips,
+        {
+          ...(existingRun ?? {
+            runKey,
+            period,
+            periodLabel: formatPayrollPeriodLabel(period),
+            entityScope: scope,
+            status: 'Draft',
+            locked: false,
+            totalEmployees: 0,
+            totalGross: 0,
+            totalCompensation: 0,
+            totalBpjsEmployee: 0,
+            totalPph21: 0,
+            totalDeductions: 0,
+            totalThp: 0,
+            totalCompanyCost: 0,
+            sourceSummary: 'Dihitung Aplikasi',
+          }),
+          ...override,
+        },
+        scope
+      );
+      return [
+        nextRun,
+        ...prev.filter(
+          (r) => (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) !== runKey
+        ),
+      ];
+    });
+  };
+
   const runPayrollCalculation = (
     period: string,
     targetEmployeeIds: string[] | undefined,
-    actorLabel: string
+    actorLabel: string,
+    entityScope?: string,
+    options?: { includeThr?: boolean; autoIncludeDuePkwtComp?: boolean }
   ): { ok: boolean; count: number; message: string } => {
-    const existingRun = payrollRuns.find((r) => r.period === period);
-    if (existingRun?.locked || existingRun?.status === 'Disetujui') {
+    const scope = normalizePayrollScope(entityScope);
+    if (isScopeLockedForPeriod(period, scope)) {
       return {
         ok: false,
         count: 0,
-        message: `Periode ${formatPayrollPeriodLabel(period)} sudah disetujui Master Admin & terkunci (anti-double).`,
+        message: `${scope === 'Semua' ? `Periode ${formatPayrollPeriodLabel(period)}` : `Batch ${scope} (${formatPayrollPeriodLabel(period)})`} sudah disetujui Master Admin & terkunci (anti-double).`,
       };
     }
 
-    const activeTargets = employees.filter(
-      (e) =>
-        isEmployeeEligibleForPayrollRun(e, period, settledResignEmployeeIds) &&
-        (!targetEmployeeIds || targetEmployeeIds.includes(e.id))
-    );
+    const activeTargets = employees.filter((e) => {
+      if (!isEmployeeEligibleForPayrollRun(e, period, settledResignEmployeeIds)) return false;
+      if (targetEmployeeIds && !targetEmployeeIds.includes(e.id)) return false;
+      if (scope !== 'Semua' && e.entityName !== scope) return false;
+      // Preserve locked ('Disetujui') slips & locked entity batches when calculating 'Semua'
+      const existingSlip = payrollSlips.find(
+        (s) => s.id === buildSlipUniqueKey(period, e.id)
+      );
+      if (existingSlip?.status === 'Disetujui') return false;
+      if (isScopeLockedForPeriod(period, e.entityName)) return false;
+      return true;
+    });
+
+    if (activeTargets.length === 0) {
+      return {
+        ok: false,
+        count: 0,
+        message: `Tidak ada karyawan Draft yang dapat dihitung untuk ${scope === 'Semua' ? 'periode ini' : scope} (seluruh slip mungkin sudah terkunci ACC).`,
+      };
+    }
 
     const generatedSlips = activeTargets.map((emp) => {
       const existingDraft = payrollSlips.find(
         (s) => s.id === buildSlipUniqueKey(period, emp.id)
       );
+      const clientRule = resolveClientPayrollRule(emp.entityName, payrollTariffs);
+      const effectiveIncludeThr = options?.includeThr ?? existingDraft?.includeThr ?? false;
+      const effectiveAutoPkwt = options?.autoIncludeDuePkwtComp ?? true;
+      const preserveManualOt =
+        existingDraft &&
+        (existingDraft.overtimeWorkdayHours ?? 0) === 0 &&
+        (existingDraft.overtimeHolidayHours ?? 0) === 0 &&
+        existingDraft.overtimePay > 0;
+      const preserveManualIncentive =
+        existingDraft &&
+        (existingDraft.incentiveScheme ?? clientRule.incentiveScheme ?? 'Manual') === 'Manual' &&
+        (clientRule.incentiveScheme ?? 'Manual') === 'Manual';
+
       return computePayrollSlip({
         period,
         employee: emp,
@@ -1963,6 +2117,9 @@ export function useWorkspaceStore() {
         tariffs: payrollTariffs,
         attendanceLogs,
         leaveAbsences,
+        includeThr: effectiveIncludeThr,
+        autoIncludeDuePkwtComp: effectiveAutoPkwt,
+        claimedPkwtNumbers: claimedPkwtCompensationNumbers,
         edits: existingDraft
           ? {
               baseSalaryOverride:
@@ -1970,17 +2127,43 @@ export function useWorkspaceStore() {
                   ? existingDraft.baseSalary
                   : undefined,
               prorataDaysOverride: existingDraft.prorataActiveDays,
+              wageBasisOverride: existingDraft.wageBasis,
+              dailyRateOverride: existingDraft.dailyRate,
+              presentDaysOverride:
+                existingDraft.wageBasis === 'Harian' ? existingDraft.presentDaysCount : undefined,
               fixedAllowance: existingDraft.fixedAllowance,
               variableAllowance: existingDraft.variableAllowance,
-              overtimePay: existingDraft.overtimePay,
-              incentiveBonus: existingDraft.incentiveBonus,
-              pkwtCompensation: existingDraft.pkwtCompensation,
+              overtimePay: preserveManualOt ? existingDraft.overtimePay : undefined,
+              overtimeWorkdayHours: existingDraft.overtimeWorkdayHours,
+              overtimeHolidayHours: existingDraft.overtimeHolidayHours,
+              incentiveBonus: preserveManualIncentive ? existingDraft.incentiveBonus : undefined,
+              incentiveSchemeOverride:
+                existingDraft.incentiveScheme &&
+                existingDraft.incentiveScheme !== (clientRule.incentiveScheme ?? 'Manual')
+                  ? existingDraft.incentiveScheme
+                  : undefined,
+              incentiveUnits: existingDraft.incentiveUnits,
+              incentiveAchievementPct: existingDraft.incentiveAchievementPct,
+              thrEligibilityOverride: existingDraft.thrEligibility,
+              includeThrOverride: effectiveIncludeThr,
+              pkwtCompensation:
+                existingDraft.pkwtCompensation > 0 && !existingDraft.autoPkwtCompTriggered
+                  ? existingDraft.pkwtCompensation
+                  : undefined,
               otherCompensation: existingDraft.otherCompensation,
               loanKasbonDeduction: existingDraft.loanKasbonDeduction,
               otherDeduction: existingDraft.otherDeduction,
+              bpjsSegmentOverride: existingDraft.bpjsSegment,
+              bpjsBearerOverride: existingDraft.bpjsContributionBearer,
+              bpjsBpuFeeOverride:
+                existingDraft.bpjsSegment?.startsWith('BPU')
+                  ? (existingDraft.bpjsBpuEmployee || existingDraft.bpjsBpuCompany || undefined)
+                  : undefined,
               notes: existingDraft.notes,
             }
-          : {},
+          : {
+              includeThrOverride: effectiveIncludeThr,
+            },
         pkwtContractClaimedNumber: existingDraft?.pkwtContractClaimedNumber,
         status: 'Draft',
       });
@@ -1988,41 +2171,29 @@ export function useWorkspaceStore() {
 
     const nextSlips = upsertPayrollSlipsIdempotent(payrollSlips, generatedSlips);
     setPayrollSlips(nextSlips);
-    setPayrollRuns((prev) => {
-      const nextRun = summarizePayrollPeriodRun(period, nextSlips, {
-        ...(existingRun ?? {
-          period,
-          periodLabel: formatPayrollPeriodLabel(period),
-          status: 'Draft',
-          locked: false,
-          totalEmployees: 0,
-          totalGross: 0,
-          totalCompensation: 0,
-          totalBpjsEmployee: 0,
-          totalPph21: 0,
-          totalDeductions: 0,
-          totalThp: 0,
-          totalCompanyCost: 0,
-          sourceSummary: 'Dihitung Aplikasi',
-        }),
-        status: 'Draft',
-        locked: false,
-      });
-      return [nextRun, ...prev.filter((r) => r.period !== period)];
-    });
+    upsertPayrollRunSummary(period, nextSlips, scope, { status: 'Draft', locked: false });
     const resignIncludedCount = generatedSlips.filter(
       (s) => s.settlementType === 'Final Settlement (Resign)'
     ).length;
+    const thrIncludedCount = generatedSlips.filter((s) => (s.thrAmount ?? 0) > 0).length;
+    const autoPkwtCount = generatedSlips.filter((s) => s.autoPkwtCompTriggered).length;
+    const extraTags = [
+      resignIncludedCount > 0 ? `${resignIncludedCount} Resign Prorata` : '',
+      thrIncludedCount > 0 ? `${thrIncludedCount} THR` : '',
+      autoPkwtCount > 0 ? `${autoPkwtCount} Auto PKWT` : '',
+    ].filter(Boolean);
+    const extraSuffix = extraTags.length > 0 ? ` (${extraTags.join(' · ')})` : '';
+    const scopeLabel = scope === 'Semua' ? 'Semua Unit & Klien' : scope;
     appendAudit(
       actorLabel,
       'Operasional',
-      `Menjalankan hitung otomatis Payroll periode ${formatPayrollPeriodLabel(period)} (${generatedSlips.length} karyawan${resignIncludedCount > 0 ? ` · ${resignIncludedCount} Resign Prorata` : ''})`,
+      `Menjalankan hitung otomatis Payroll ${scopeLabel} periode ${formatPayrollPeriodLabel(period)} (${generatedSlips.length} karyawan${extraTags.length > 0 ? ` · ${extraTags.join(' · ')}` : ''})`,
       period
     );
     return {
       ok: true,
       count: generatedSlips.length,
-      message: `Perhitungan otomatis selesai untuk ${generatedSlips.length} karyawan${resignIncludedCount > 0 ? ` (termasuk ${resignIncludedCount} Final Settlement Resign)` : ''} pada periode ${formatPayrollPeriodLabel(period)}.`,
+      message: `Perhitungan otomatis ${scopeLabel} selesai untuk ${generatedSlips.length} karyawan${extraSuffix} pada periode ${formatPayrollPeriodLabel(period)}.`,
     };
   };
 
@@ -2031,15 +2202,14 @@ export function useWorkspaceStore() {
     employeeId: string,
     actorLabel: string
   ): { ok: boolean; message: string; slip?: PayrollSlipRecord } => {
-    const existingRun = payrollRuns.find((r) => r.period === period);
-    if (existingRun?.locked || existingRun?.status === 'Disetujui') {
-      return {
-        ok: false,
-        message: `Periode ${formatPayrollPeriodLabel(period)} sudah disetujui & terkunci. Pilih periode aktif yang masih Draft.`,
-      };
-    }
     const emp = employees.find((e) => e.id === employeeId);
     if (!emp) return { ok: false, message: 'Data karyawan tidak ditemukan.' };
+    if (isScopeLockedForPeriod(period, emp.entityName)) {
+      return {
+        ok: false,
+        message: `Batch ${emp.entityName} (${formatPayrollPeriodLabel(period)}) sudah disetujui & terkunci. Pilih periode aktif yang masih Draft.`,
+      };
+    }
     if (emp.status !== 'Resign') {
       return {
         ok: false,
@@ -2055,6 +2225,12 @@ export function useWorkspaceStore() {
     const existingDraft = payrollSlips.find(
       (s) => s.id === buildSlipUniqueKey(period, emp.id)
     );
+    if (existingDraft?.status === 'Disetujui') {
+      return {
+        ok: false,
+        message: `Slip ${emp.fullName} pada periode ini sudah terkunci (Disetujui).`,
+      };
+    }
     const slip = computePayrollSlip({
       period,
       employee: emp,
@@ -2080,28 +2256,7 @@ export function useWorkspaceStore() {
 
     const nextSlips = upsertPayrollSlipsIdempotent(payrollSlips, [slip]);
     setPayrollSlips(nextSlips);
-    setPayrollRuns((prev) => {
-      const nextRun = summarizePayrollPeriodRun(period, nextSlips, {
-        ...(existingRun ?? {
-          period,
-          periodLabel: formatPayrollPeriodLabel(period),
-          status: 'Draft',
-          locked: false,
-          totalEmployees: 0,
-          totalGross: 0,
-          totalCompensation: 0,
-          totalBpjsEmployee: 0,
-          totalPph21: 0,
-          totalDeductions: 0,
-          totalThp: 0,
-          totalCompanyCost: 0,
-          sourceSummary: 'Dihitung Aplikasi',
-        }),
-        status: 'Draft',
-        locked: false,
-      });
-      return [nextRun, ...prev.filter((r) => r.period !== period)];
-    });
+    upsertPayrollRunSummary(period, nextSlips, emp.entityName, { status: 'Draft', locked: false });
     appendAudit(
       actorLabel,
       'Operasional',
@@ -2119,17 +2274,32 @@ export function useWorkspaceStore() {
     period: string,
     importedSlips: PayrollSlipRecord[],
     fileName: string,
-    actorLabel: string
+    actorLabel: string,
+    entityScope?: string
   ): { ok: boolean; count: number; message: string } => {
-    const existingRun = payrollRuns.find((r) => r.period === period);
-    if (existingRun?.locked || existingRun?.status === 'Disetujui') {
+    const scope = normalizePayrollScope(entityScope);
+    if (isScopeLockedForPeriod(period, scope)) {
       return {
         ok: false,
         count: 0,
-        message: `Periode ${formatPayrollPeriodLabel(period)} sudah terkunci setelah ACC Master Admin.`,
+        message: `${scope === 'Semua' ? `Periode ${formatPayrollPeriodLabel(period)}` : `Batch ${scope}`} sudah terkunci setelah ACC Master Admin.`,
       };
     }
-    const cleanSlips = importedSlips.map((s) => ({
+    const editableSlips = importedSlips.filter((s) => {
+      if (isScopeLockedForPeriod(period, s.entityName)) return false;
+      const existing = payrollSlips.find(
+        (prev) => prev.id === buildSlipUniqueKey(period, s.employeeId)
+      );
+      return existing?.status !== 'Disetujui';
+    });
+    if (editableSlips.length === 0) {
+      return {
+        ok: false,
+        count: 0,
+        message: 'Seluruh baris pada file Excel berasal dari batch/slip yang sudah terkunci ACC.',
+      };
+    }
+    const cleanSlips = editableSlips.map((s) => ({
       ...s,
       period,
       periodLabel: formatPayrollPeriodLabel(period),
@@ -2137,27 +2307,10 @@ export function useWorkspaceStore() {
     }));
     const nextSlips = upsertPayrollSlipsIdempotent(payrollSlips, cleanSlips);
     setPayrollSlips(nextSlips);
-    setPayrollRuns((prev) => {
-      const nextRun = summarizePayrollPeriodRun(period, nextSlips, {
-        ...(existingRun ?? {
-          period,
-          periodLabel: formatPayrollPeriodLabel(period),
-          status: 'Draft',
-          locked: false,
-          totalEmployees: 0,
-          totalGross: 0,
-          totalCompensation: 0,
-          totalBpjsEmployee: 0,
-          totalPph21: 0,
-          totalDeductions: 0,
-          totalThp: 0,
-          totalCompanyCost: 0,
-          sourceSummary: 'Import Excel',
-        }),
-        status: 'Draft',
-        locked: false,
-      });
-      return [nextRun, ...prev.filter((r) => r.period !== period)];
+    upsertPayrollRunSummary(period, nextSlips, scope, {
+      status: 'Draft',
+      locked: false,
+      sourceSummary: 'Import Excel',
     });
     appendAudit(
       actorLabel,
@@ -2178,12 +2331,14 @@ export function useWorkspaceStore() {
     edits: PayrollSlipEditableInput & { pkwtContractClaimedNumber?: string },
     actorLabel: string
   ): { ok: boolean; message: string } => {
-    const existingRun = payrollRuns.find((r) => r.period === period);
-    if (existingRun?.locked || existingRun?.status === 'Disetujui') {
-      return { ok: false, message: 'Slip periode yang sudah di-ACC bersifat read-only.' };
-    }
     const emp = employees.find((e) => e.id === employeeId);
     if (!emp) return { ok: false, message: 'Data karyawan tidak ditemukan.' };
+    const existingSlip = payrollSlips.find(
+      (s) => s.id === buildSlipUniqueKey(period, emp.id)
+    );
+    if (existingSlip?.status === 'Disetujui' || isScopeLockedForPeriod(period, emp.entityName)) {
+      return { ok: false, message: 'Slip yang sudah di-ACC Master Admin bersifat read-only.' };
+    }
 
     if (
       edits.pkwtCompensation &&
@@ -2205,20 +2360,78 @@ export function useWorkspaceStore() {
       attendanceLogs,
       leaveAbsences,
       edits,
+      includeThr: edits.includeThrOverride ?? existingSlip?.includeThr ?? false,
+      claimedPkwtNumbers: claimedPkwtCompensationNumbers,
       pkwtContractClaimedNumber: edits.pkwtContractClaimedNumber,
       status: 'Draft',
     });
 
     const nextSlips = upsertPayrollSlipsIdempotent(payrollSlips, [updatedSlip]);
     setPayrollSlips(nextSlips);
-    setPayrollRuns((prev) => {
-      const nextRun = summarizePayrollPeriodRun(period, nextSlips, {
+    upsertPayrollRunSummary(period, nextSlips, emp.entityName, { status: 'Draft', locked: false });
+    appendAudit(
+      actorLabel,
+      'Operasional',
+      `Menyesuaikan rincian slip gaji ${emp.employeeCode} (${formatPayrollPeriodLabel(period)} · BPJS ${updatedSlip.bpjsSegment ?? 'PU Lengkap'})`,
+      emp.fullName
+    );
+    return { ok: true, message: `Slip ${emp.fullName} diperbarui (${updatedSlip.bpjsSegment}).` };
+  };
+
+  const submitPayrollRunForApproval = (
+    period: string,
+    actorLabel: string,
+    entityScope?: string
+  ): { ok: boolean; message: string } => {
+    const scope = normalizePayrollScope(entityScope);
+    if (isScopeLockedForPeriod(period, scope)) {
+      return {
+        ok: false,
+        message: `${scope === 'Semua' ? 'Periode ini' : `Batch ${scope}`} sudah disetujui dan terkunci.`,
+      };
+    }
+    const existingRun = findRunByPeriodAndScope(payrollRuns, period, scope);
+    if (existingRun?.status === 'Menunggu ACC') {
+      return {
+        ok: false,
+        message: `Pengajuan ACC untuk ${scope === 'Semua' ? 'periode ini' : scope} sedang menunggu persetujuan Master Admin.`,
+      };
+    }
+    const periodSlips = payrollSlips.filter(
+      (s) =>
+        s.period === period &&
+        s.status !== 'Disetujui' &&
+        (scope === 'Semua' || s.entityName === scope)
+    );
+    if (periodSlips.length === 0) {
+      return {
+        ok: false,
+        message: `Belum ada slip Draft untuk ${scope === 'Semua' ? 'periode ini' : scope}. Klik Hitung Otomatis atau Impor Excel terlebih dahulu.`,
+      };
+    }
+    const submittedIdSet = new Set(periodSlips.map((s) => s.id));
+    const submittedSlips: PayrollSlipRecord[] = payrollSlips.map((s) =>
+      submittedIdSet.has(s.id) ? { ...s, status: 'Menunggu ACC' } : s
+    );
+    setPayrollSlips(submittedSlips);
+    const nowStamp = `Hari ini · ${String(new Date().getHours()).padStart(2, '0')}:${String(
+      new Date().getMinutes()
+    ).padStart(2, '0')}`;
+    const approvalId = `apr-pay-${period}-${Date.now()}`;
+    const periodLabel = formatPayrollPeriodLabel(period);
+    const runKey = buildPayrollRunKey(period, scope);
+    const summary = summarizePayrollPeriodRun(
+      period,
+      submittedSlips,
+      {
         ...(existingRun ?? {
+          runKey,
           period,
-          periodLabel: formatPayrollPeriodLabel(period),
-          status: 'Draft',
+          periodLabel,
+          entityScope: scope,
+          status: 'Menunggu ACC',
           locked: false,
-          totalEmployees: 0,
+          totalEmployees: periodSlips.length,
           totalGross: 0,
           totalCompensation: 0,
           totalBpjsEmployee: 0,
@@ -2228,75 +2441,35 @@ export function useWorkspaceStore() {
           totalCompanyCost: 0,
           sourceSummary: 'Dihitung Aplikasi',
         }),
-        status: 'Draft',
-        locked: false,
-      });
-      return [nextRun, ...prev.filter((r) => r.period !== period)];
-    });
-    appendAudit(
-      actorLabel,
-      'Operasional',
-      `Menyesuaikan rincian slip gaji ${emp.employeeCode} (${formatPayrollPeriodLabel(period)})`,
-      emp.fullName
-    );
-    return { ok: true, message: `Slip ${emp.fullName} diperbarui.` };
-  };
-
-  const submitPayrollRunForApproval = (
-    period: string,
-    actorLabel: string
-  ): { ok: boolean; message: string } => {
-    const existingRun = payrollRuns.find((r) => r.period === period);
-    if (existingRun?.locked || existingRun?.status === 'Disetujui') {
-      return { ok: false, message: 'Periode ini sudah disetujui dan terkunci.' };
-    }
-    const periodSlips = payrollSlips.filter((s) => s.period === period);
-    if (periodSlips.length === 0) {
-      return {
-        ok: false,
-        message: 'Belum ada data slip gaji pada periode ini. Klik Hitung Otomatis atau Impor Excel terlebih dahulu.',
-      };
-    }
-    const submittedSlips: PayrollSlipRecord[] = payrollSlips.map((s) =>
-      s.period === period ? { ...s, status: 'Menunggu ACC' } : s
-    );
-    setPayrollSlips(submittedSlips);
-    const nowStamp = `Hari ini · ${String(new Date().getHours()).padStart(2, '0')}:${String(
-      new Date().getMinutes()
-    ).padStart(2, '0')}`;
-    const approvalId = `apr-pay-${period}-${Date.now()}`;
-    const periodLabel = formatPayrollPeriodLabel(period);
-    const summary = summarizePayrollPeriodRun(period, submittedSlips, {
-      ...(existingRun ?? {
-        period,
-        periodLabel,
         status: 'Menunggu ACC',
         locked: false,
-        totalEmployees: periodSlips.length,
-        totalGross: 0,
-        totalCompensation: 0,
-        totalBpjsEmployee: 0,
-        totalPph21: 0,
-        totalDeductions: 0,
-        totalThp: 0,
-        totalCompanyCost: 0,
-        sourceSummary: 'Dihitung Aplikasi',
-      }),
-      status: 'Menunggu ACC',
-      locked: false,
-      submittedBy: actorLabel,
-      submittedAt: nowStamp,
-      approvalRequestId: approvalId,
-    });
-    setPayrollRuns((prev) => [summary, ...prev.filter((r) => r.period !== period)]);
+        submittedBy: actorLabel,
+        submittedAt: nowStamp,
+        approvalRequestId: approvalId,
+      },
+      scope
+    );
+    setPayrollRuns((prev) => [
+      summary,
+      ...prev.filter(
+        (r) => (r.runKey ?? buildPayrollRunKey(r.period, r.entityScope)) !== runKey
+      ),
+    ]);
+
+    const scopeDisplay = scope === 'Semua' ? 'Semua Unit & Klien' : scope;
+    const approvalTitle =
+      scope === 'Semua'
+        ? `Pengesahan Payroll Periode ${period} · ${periodSlips.length} Karyawan`
+        : `Pengesahan Payroll Periode ${period} · ${scope} · ${periodSlips.length} Karyawan`;
+    const approvalEntityLabel = `${scopeDisplay} · ${periodLabel} · Total THP Rp ${summary.totalThp.toLocaleString('id-ID')}`;
 
     setApprovals((prev) => [
       {
         id: approvalId,
-        title: `Pengesahan Payroll Periode ${period} · ${periodSlips.length} Karyawan`,
+        title: approvalTitle,
         requester: actorLabel,
         requesterRole: 'Payroll',
-        entityName: `${periodLabel} · Total THP Rp ${summary.totalThp.toLocaleString('id-ID')}`,
+        entityName: approvalEntityLabel,
         category: 'Payroll',
         submittedAt: nowStamp,
         status: 'Menunggu',
@@ -2305,21 +2478,21 @@ export function useWorkspaceStore() {
     ]);
     pushNotification({
       type: 'payroll-submitted',
-      title: `Pengajuan ACC Payroll ${periodLabel}`,
+      title: `Pengajuan ACC Payroll ${scopeDisplay} (${periodLabel})`,
       message: `${periodSlips.length} karyawan · Total THP Rp ${summary.totalThp.toLocaleString('id-ID')}. Menunggu pengesahan Master Admin.`,
       targetMenu: 'overview',
-      entityName: `${periodLabel} · Total THP Rp ${summary.totalThp.toLocaleString('id-ID')}`,
+      entityName: approvalEntityLabel,
       recipientRole: 'master-admin',
     });
     appendAudit(
       actorLabel,
       'Persetujuan',
-      `Mengajukan ACC Payroll periode ${periodLabel} ke Master Admin`,
+      `Mengajukan ACC Payroll ${scopeDisplay} periode ${periodLabel} ke Master Admin`,
       `${periodSlips.length} Karyawan`
     );
     return {
       ok: true,
-      message: `Payroll periode ${periodLabel} berhasil diajukan ke Master Admin untuk ACC.`,
+      message: `Batch Payroll ${scopeDisplay} (${periodSlips.length} karyawan · ${periodLabel}) berhasil diajukan ke Master Admin untuk ACC.`,
     };
   };
 

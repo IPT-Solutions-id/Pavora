@@ -23,6 +23,7 @@ import {
 import { isValidMapsUrl } from '../../utils/mapsUrl';
 import { EmployeeModal } from './EmployeeModal';
 import { PkwtDocumentModal } from './PkwtDocumentModal';
+import { useConfirm, useToast } from '../shared/FeedbackProvider';
 
 interface EmployeesPanelProps {
   employees: EmployeeRecord[];
@@ -58,9 +59,10 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
   const [contractFilter, setContractFilter] = useState<EmployeeContractFilterMode>('Semua');
   const [entityFilter, setEntityFilter] = useState('Semua');
 
+  const confirm = useConfirm();
+  const toast = useToast();
   const [modalMode, setModalMode] = useState<'view' | 'create' | 'edit' | null>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRecord | null>(null);
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [pkwtTarget, setPkwtTarget] = useState<{
     employee: EmployeeRecord;
     historyItem?: ContractHistoryItem;
@@ -114,14 +116,28 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
   const handleSaveModal = (data: EmployeeFormInput, existingId?: string) => {
     if (existingId) {
       onUpdateEmployee(existingId, data);
+      toast.success(`Data karyawan ${data.fullName} (${data.employeeCode}) berhasil diperbarui.`);
     } else {
       onCreateEmployee(data);
+      toast.success(`Karyawan baru ${data.fullName} (${data.employeeCode}) berhasil ditambahkan.`);
     }
     setModalMode(null);
     setSelectedEmployee(null);
   };
 
-  const pendingDeleteRecord = employees.find((e) => e.id === pendingDeleteId) ?? null;
+  const handleRequestDeleteEmployee = async (emp: EmployeeRecord) => {
+    const accepted = await confirm({
+      title: 'Apakah Anda yakin ingin menghapus data karyawan?',
+      message: `Profil ${emp.fullName} (${emp.employeeCode}) beserta berkas KTP, KK, dan data rekening akan dihapus dari direktori.`,
+      detail: 'Tindakan ini bersifat permanen pada sesi aktif dan akan dicatat di Log Audit.',
+      confirmLabel: 'Ya, Hapus Data',
+      cancelLabel: 'Batal',
+      tone: 'danger',
+    });
+    if (!accepted) return;
+    onDeleteEmployee(emp.id);
+    toast.success(`Data karyawan ${emp.fullName} (${emp.employeeCode}) berhasil dihapus.`);
+  };
 
   return (
     <div className="space-y-6">
@@ -217,45 +233,6 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
           </p>
         </div>
       </div>
-
-      {/* Inline Delete Confirmation Banner (replaces window.confirm) */}
-      {pendingDeleteRecord && (
-        <div
-          role="alertdialog"
-          aria-labelledby="delete-confirm-title"
-          className="bg-[#FEF2F2] border border-[#FECACA] rounded-[6px] px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-        >
-          <div>
-            <h3 id="delete-confirm-title" className="text-sm font-bold text-[#DC3545]">
-              Konfirmasi Penghapusan Data Karyawan
-            </h3>
-            <p className="text-xs text-[#172033] mt-0.5">
-              Hapus profil <strong>{pendingDeleteRecord.fullName}</strong> (
-              {pendingDeleteRecord.employeeCode}) beserta data KTP, KK, dan rekening dari direktori?
-              Tindakan ini akan dicatat di Log Audit.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setPendingDeleteId(null)}
-              className="px-3.5 py-1.5 text-xs font-semibold text-[#102B69] bg-white border border-[#E2E8F0] rounded-[4px] cursor-pointer"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteEmployee(pendingDeleteRecord.id);
-                setPendingDeleteId(null);
-              }}
-              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#DC3545] hover:bg-[#B91C1C] rounded-[4px] cursor-pointer"
-            >
-              Ya, Hapus Data
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Main CRUD Table Card */}
       <section className="bg-white border border-[#E2E8F0] rounded-[6px] overflow-hidden">
@@ -572,7 +549,7 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setPendingDeleteId(emp.id)}
+                            onClick={() => void handleRequestDeleteEmployee(emp)}
                             aria-label={`Hapus data ${emp.fullName}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#DC3545] bg-white hover:bg-[#FEF2F2] border border-[#E2E8F0] rounded-[4px] cursor-pointer"
                           >
@@ -607,8 +584,18 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
             setSelectedEmployee(null);
             setPkwtTarget({ employee: emp, historyItem });
           }}
-          onResetFaceBiometric={(emp) => {
+          onResetFaceBiometric={async (emp) => {
+            const accepted = await confirm({
+              title: 'Reset Data Biometrik Wajah?',
+              message: `Apakah Anda yakin ingin mereset profil biometrik wajah untuk ${emp.fullName} (${emp.employeeCode})?`,
+              detail: 'Karyawan harus melakukan pendaftaran ulang wajah sebelum dapat absen masuk/pulang.',
+              confirmLabel: 'Ya, Reset Biometrik',
+              cancelLabel: 'Batal',
+              tone: 'warning',
+            });
+            if (!accepted) return;
             onResetFaceBiometric?.(emp);
+            toast.warning(`Biometrik wajah ${emp.fullName} telah direset.`);
             setModalMode(null);
             setSelectedEmployee(null);
           }}

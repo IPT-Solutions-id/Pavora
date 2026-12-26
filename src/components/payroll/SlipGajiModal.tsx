@@ -46,12 +46,18 @@ export const SlipGajiModal: React.FC<SlipGajiModalProps> = ({ slip, settings, on
     }
   };
 
+  const bpjsSegmentLabel = slip.bpjsSegment ?? 'PU Lengkap';
+  const isBpuSegment = bpjsSegmentLabel.startsWith('BPU');
+  const isNonBpjsSegment = bpjsSegmentLabel === 'Non-BPJS';
+  const jkkPctLabel = ((slip.jkkRiskRate ?? 0.0024) * 100).toFixed(2).replace('.', ',');
+
   const totalEmployerBpjs =
     slip.bpjsKesCompany +
     slip.bpjsTkJhtCompany +
     slip.bpjsTkJpCompany +
     slip.bpjsTkJkkCompany +
-    slip.bpjsTkJkmCompany;
+    slip.bpjsTkJkmCompany +
+    (slip.bpjsBpuCompany ?? 0);
 
   return (
     <div
@@ -144,10 +150,31 @@ export const SlipGajiModal: React.FC<SlipGajiModalProps> = ({ slip, settings, on
           </div>
 
           {/* Identity Grid */}
-          <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 bg-[#F5F7FA] border border-[#E2E8F0] rounded-[4px]">
+          <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3 p-4 bg-[#F5F7FA] border border-[#E2E8F0] rounded-[4px]">
             <div>
               <dt className="text-[#64748B]">NIK Karyawan</dt>
               <dd className="font-mono font-bold text-[#102B69] mt-0.5">{slip.employeeCode}</dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B]">Basis &amp; Cut-Off</dt>
+              <dd className="font-semibold text-[#172033] mt-0.5 tabular-nums">
+                {slip.wageBasis === 'Harian'
+                  ? `Harian (${slip.presentDaysCount ?? 0} hr)`
+                  : 'Bulanan'}
+                {slip.cutoffLabel ? ` · ${slip.cutoffLabel}` : ''}
+                {slip.paydayLabel ? ` · ${slip.paydayLabel}` : ''}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[#64748B]">Segmen BPJS</dt>
+              <dd className="font-bold text-[#1468E8] mt-0.5">
+                {bpjsSegmentLabel}
+                {slip.bpjsContributionBearer === 'Ditanggung Perusahaan' && (
+                  <span className="block text-[10px] font-semibold text-[#16A36A]">
+                    Ditanggung Perusahaan
+                  </span>
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-[#64748B]">Status PTKP / NPWP</dt>
@@ -178,22 +205,57 @@ export const SlipGajiModal: React.FC<SlipGajiModalProps> = ({ slip, settings, on
               <div className="p-4 space-y-2.5 divide-y divide-[#E2E8F0]">
                 {[
                   [
-                    slip.settlementType === 'Final Settlement (Resign)' &&
-                    typeof slip.prorataActiveDays === 'number'
-                      ? `Gaji Pokok (Prorata ${slip.prorataActiveDays}/${slip.prorataTotalDays} hr)`
-                      : 'Gaji Pokok',
+                    slip.wageBasis === 'Harian'
+                      ? `Upah Harian (${slip.presentDaysCount ?? 0} hr × ${formatRupiahDot(slip.dailyRate ?? 0)})`
+                      : slip.settlementType === 'Final Settlement (Resign)' &&
+                          typeof slip.prorataActiveDays === 'number'
+                        ? `Gaji Pokok (Prorata Resign ${slip.prorataActiveDays}/${slip.prorataTotalDays} hr)`
+                        : slip.joinProrated && typeof slip.prorataActiveDays === 'number'
+                          ? `Gaji Pokok (Prorata Join ${slip.prorataActiveDays}/${slip.prorataTotalDays} hr)`
+                          : 'Gaji Pokok',
                     slip.baseSalary,
                   ],
                   ['Tunjangan Tetap', slip.fixedAllowance],
                   ['Tunjangan Tidak Tetap', slip.variableAllowance],
-                  ['Lembur (Overtime)', slip.overtimePay],
-                  ['Insentif / Bonus', slip.incentiveBonus],
-                  ['Kompensasi PKWT (PP 35/2021)', slip.pkwtCompensation],
-                  ['Kompensasi / THR Lainnya', slip.otherCompensation],
+                  ...((slip.attendanceAllowance ?? 0) > 0
+                    ? [
+                        [
+                          `Uang Makan/Transp (${slip.presentDaysCount ?? 0} hr hadir)`,
+                          slip.attendanceAllowance ?? 0,
+                        ] as [string, number],
+                      ]
+                    : []),
+                  [
+                    (slip.overtimeWorkdayHours ?? 0) > 0 || (slip.overtimeHolidayHours ?? 0) > 0
+                      ? `Lembur PP 35 (${slip.overtimeWorkdayHours ?? 0}j HK / ${slip.overtimeHolidayHours ?? 0}j HL)`
+                      : 'Lembur (Overtime)',
+                    slip.overtimePay,
+                  ],
+                  [
+                    slip.incentiveScheme && slip.incentiveScheme !== 'Manual'
+                      ? `Insentif (${slip.incentiveScheme})`
+                      : 'Insentif / Bonus',
+                    slip.incentiveBonus,
+                  ],
+                  ...((slip.thrAmount ?? 0) > 0
+                    ? [
+                        [
+                          `THR Keagamaan (${slip.thrEligibility ?? 'Otomatis'})`,
+                          slip.thrAmount ?? 0,
+                        ] as [string, number],
+                      ]
+                    : []),
+                  [
+                    slip.autoPkwtCompTriggered
+                      ? 'Kompensasi PKWT (Otomatis PP 35)'
+                      : 'Kompensasi PKWT (PP 35/2021)',
+                    slip.pkwtCompensation,
+                  ],
+                  ['Kompensasi Tambahan Lainnya', slip.otherCompensation],
                 ].map(([label, val]) => (
                   <div key={String(label)} className="pt-2 first:pt-0 flex justify-between gap-3">
                     <span className="text-[#64748B]">{label}</span>
-                    <span className="font-semibold text-[#172033] tabular-nums">
+                    <span className="font-semibold text-[#172033] tabular-nums shrink-0">
                       {formatRupiahDot(Number(val))}
                     </span>
                   </div>
@@ -210,15 +272,41 @@ export const SlipGajiModal: React.FC<SlipGajiModalProps> = ({ slip, settings, on
                 B. Potongan Karyawan
               </div>
               <div className="p-4 space-y-2.5 divide-y divide-[#E2E8F0]">
-                {[
-                  ['BPJS Kesehatan (1%)', slip.bpjsKesEmployee],
-                  ['BPJS TK — JHT (2%)', slip.bpjsTkJhtEmployee],
-                  ['BPJS TK — Jaminan Pensiun (1%)', slip.bpjsTkJpEmployee],
-                  ['PPh 21 (Skema TER)', slip.pph21Employee],
-                  [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
-                  ['Potongan Keterlambatan', slip.lateDeduction],
-                  ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
-                ].map(([label, val]) => (
+                {(isBpuSegment
+                  ? [
+                      [`BPJS TK ${bpjsSegmentLabel}`, slip.bpjsBpuEmployee ?? 0],
+                      ['BPJS Kesehatan (Mandiri / BPU)', 0],
+                      ['BPJS TK — Jaminan Pensiun', 0],
+                      ['PPh 21 (Skema TER)', slip.pph21Employee],
+                      [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
+                      ['Potongan Keterlambatan', slip.lateDeduction],
+                      ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
+                    ]
+                  : isNonBpjsSegment
+                    ? [
+                        ['BPJS Kesehatan (Non-BPJS)', 0],
+                        ['BPJS Ketenagakerjaan (Non-BPJS)', 0],
+                        ['BPJS TK — Jaminan Pensiun', 0],
+                        ['PPh 21 (Skema TER)', slip.pph21Employee],
+                        [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
+                        ['Potongan Keterlambatan', slip.lateDeduction],
+                        ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
+                      ]
+                    : [
+                        ['BPJS Kesehatan (1%)', slip.bpjsKesEmployee],
+                        ['BPJS TK — JHT (2%)', slip.bpjsTkJhtEmployee],
+                        [
+                          bpjsSegmentLabel === 'PU Tanpa JP'
+                            ? 'BPJS TK — JP (Tidak Ikut)'
+                            : 'BPJS TK — Jaminan Pensiun (1%)',
+                          slip.bpjsTkJpEmployee,
+                        ],
+                        ['PPh 21 (Skema TER)', slip.pph21Employee],
+                        [`Potongan Alpha (${slip.alphaDaysCount} hari)`, slip.alphaDeduction],
+                        ['Potongan Keterlambatan', slip.lateDeduction],
+                        ['Kasbon / Potongan Lainnya', slip.loanKasbonDeduction + slip.otherDeduction],
+                      ]
+                ).map(([label, val]) => (
                   <div key={String(label)} className="pt-2 first:pt-0 flex justify-between gap-3">
                     <span className="text-[#64748B]">{label}</span>
                     <span
@@ -256,15 +344,29 @@ export const SlipGajiModal: React.FC<SlipGajiModalProps> = ({ slip, settings, on
           {/* Employer Contributions */}
           <div className="p-4 bg-[#F5F7FA] border border-[#E2E8F0] rounded-[4px] space-y-1.5">
             <p className="font-bold text-[#102B69]">
-              C. Kontribusi Perusahaan (Tidak Memotong THP Karyawan)
+              C. Kontribusi Perusahaan — Segmen {bpjsSegmentLabel} (Tidak Memotong THP Karyawan)
             </p>
             <p className="text-[#64748B] tabular-nums">
-              BPJS Kes 4%: {formatRupiahDot(slip.bpjsKesCompany)} · JHT 3,7%:{' '}
-              {formatRupiahDot(slip.bpjsTkJhtCompany)} · JP 2%:{' '}
-              {formatRupiahDot(slip.bpjsTkJpCompany)} · JKK:{' '}
-              {formatRupiahDot(slip.bpjsTkJkkCompany)} · JKM:{' '}
-              {formatRupiahDot(slip.bpjsTkJkmCompany)} · Total Iuran Perusahaan:{' '}
-              <strong className="text-[#102B69]">{formatRupiahDot(totalEmployerBpjs)}</strong>
+              {isBpuSegment ? (
+                <>
+                  Subsidi BPJS TK {bpjsSegmentLabel}:{' '}
+                  {formatRupiahDot(slip.bpjsBpuCompany ?? 0)} · Penanggung:{' '}
+                  <strong className="text-[#102B69]">
+                    {slip.bpjsContributionBearer ?? 'Karyawan & Perusahaan'}
+                  </strong>
+                </>
+              ) : isNonBpjsSegment ? (
+                <>Kepesertaan Non-BPJS — Iuran Perusahaan Rp 0</>
+              ) : (
+                <>
+                  BPJS Kes: {formatRupiahDot(slip.bpjsKesCompany)} · JHT:{' '}
+                  {formatRupiahDot(slip.bpjsTkJhtCompany)} · JP:{' '}
+                  {formatRupiahDot(slip.bpjsTkJpCompany)} · JKK ({jkkPctLabel}%):{' '}
+                  {formatRupiahDot(slip.bpjsTkJkkCompany)} · JKM:{' '}
+                  {formatRupiahDot(slip.bpjsTkJkmCompany)} · Total Iuran Perusahaan:{' '}
+                  <strong className="text-[#102B69]">{formatRupiahDot(totalEmployerBpjs)}</strong>
+                </>
+              )}
             </p>
             {slip.pph21CompanySubsidy > 0 && (
               <p className="text-[#1468E8] font-semibold tabular-nums">

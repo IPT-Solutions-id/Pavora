@@ -1,5 +1,53 @@
 export type ActivityGpsStatus = 'locked' | 'unavailable' | 'denied';
 
+export type DevicePermissionStepState =
+  | 'checking'
+  | 'granted'
+  | 'prompt'
+  | 'denied'
+  | 'unsupported';
+
+export interface DevicePermissionsChecklistSummary {
+  camera: DevicePermissionStepState;
+  geolocation: DevicePermissionStepState;
+  readyCount: number;
+  totalCount: number;
+  allGranted: boolean;
+  canProceedToCamera: boolean;
+  hasBlockedPermission: boolean;
+  recommendedPhase: 'checklist' | 'camera';
+}
+
+export function mapBrowserPermissionState(state?: string): DevicePermissionStepState {
+  if (state === 'granted') return 'granted';
+  if (state === 'denied') return 'denied';
+  return 'prompt';
+}
+
+export function evaluateDevicePermissionsChecklist(
+  camera: DevicePermissionStepState,
+  geolocation: DevicePermissionStepState
+): DevicePermissionsChecklistSummary {
+  const readyCount = (camera === 'granted' ? 1 : 0) + (geolocation === 'granted' ? 1 : 0);
+  const allGranted = camera === 'granted' && geolocation === 'granted';
+  const hasBlockedPermission =
+    camera === 'denied' ||
+    camera === 'unsupported' ||
+    geolocation === 'denied' ||
+    geolocation === 'unsupported';
+
+  return {
+    camera,
+    geolocation,
+    readyCount,
+    totalCount: 2,
+    allGranted,
+    canProceedToCamera: camera === 'granted',
+    hasBlockedPermission,
+    recommendedPhase: allGranted ? 'camera' : 'checklist',
+  };
+}
+
 export interface ActivityCameraCaptureResult {
   fileName: string;
   dataUrl: string;

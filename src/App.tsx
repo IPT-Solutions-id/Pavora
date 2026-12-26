@@ -30,6 +30,7 @@ import {
   saveCookieConsent,
   shouldShowCookieBanner,
 } from './utils/cookieConsent';
+import { FeedbackProvider } from './components/shared/FeedbackProvider';
 
 type ActiveView = 'landing' | 'login' | 'dashboard';
 
@@ -40,7 +41,7 @@ function getInitialView(): ActiveView {
   return 'landing';
 }
 
-export default function App() {
+function AppContent() {
   const [view, setView] = useState<ActiveView>(getInitialView);
   const [currentUser, setCurrentUser] = useState<MasterAdminUser | null>(null);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
@@ -279,5 +280,13 @@ export default function App() {
         onClosePolicy={() => setIsPrivacyPolicyOpen(false)}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <FeedbackProvider>
+      <AppContent />
+    </FeedbackProvider>
   );
 }

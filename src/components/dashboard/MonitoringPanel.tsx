@@ -29,6 +29,7 @@ import { PkwtDocumentModal } from './PkwtDocumentModal';
 import { EmployeeAttendanceRecapSection } from '../shared/EmployeeAttendanceRecapSection';
 import { ActivityReportsBoard } from '../shared/ActivityReportsBoard';
 import { LeaveFormPdfModal } from '../shared/LeaveFormPdfModal';
+import { useConfirm, useToast } from '../shared/FeedbackProvider';
 
 export type MonitoringTabId = 'summary' | 'attendance' | 'leave-alpha' | 'pkwt' | 'activity-reports';
 
@@ -95,6 +96,8 @@ export const MonitoringPanel: React.FC<MonitoringPanelProps> = ({
   onConvertAlphaToIzin,
   onExtendPkwtContract,
 }) => {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<MonitoringTabId>(initialTab);
   const [activePkwtContract, setActivePkwtContract] = useState<ContractRecord | null>(null);
   const [previewSkdRecord, setPreviewSkdRecord] = useState<LeaveAbsenceRecord | null>(null);
@@ -813,7 +816,12 @@ export const MonitoringPanel: React.FC<MonitoringPanelProps> = ({
                             <button
                               type="button"
                               data-testid={`approve-leave-${item.id}`}
-                              onClick={() => onApproveLeave(item.id)}
+                              onClick={() => {
+                                onApproveLeave(item.id);
+                                toast.success(
+                                  `Permohonan ${item.type} atas nama ${item.employeeName} disetujui.`
+                                );
+                              }}
                               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] cursor-pointer whitespace-nowrap"
                             >
                               <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -826,7 +834,22 @@ export const MonitoringPanel: React.FC<MonitoringPanelProps> = ({
                             <button
                               type="button"
                               data-testid={`reject-leave-${item.id}`}
-                              onClick={() => onRejectLeave(item.id)}
+                              onClick={async () => {
+                                const accepted = await confirm({
+                                  title: 'Apakah Anda yakin ingin menolak permohonan ini?',
+                                  message: `Pengajuan ${item.type} dari ${item.employeeName} (${item.dateRange}) akan berstatus Ditolak.`,
+                                  detail:
+                                    'Jatah cuti tidak dipotong dan status penolakan akan tercatat di riwayat karyawan serta Log Audit.',
+                                  confirmLabel: 'Ya, Tolak Permohonan',
+                                  cancelLabel: 'Batal',
+                                  tone: 'danger',
+                                });
+                                if (!accepted) return;
+                                onRejectLeave(item.id);
+                                toast.info(
+                                  `Permohonan ${item.type} atas nama ${item.employeeName} ditolak.`
+                                );
+                              }}
                               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#DC3545] bg-white hover:bg-[#FEF2F2] border border-[#E2E8F0] rounded-[4px] cursor-pointer whitespace-nowrap"
                             >
                               <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -840,7 +863,12 @@ export const MonitoringPanel: React.FC<MonitoringPanelProps> = ({
                             <button
                               type="button"
                               data-testid={`convert-alpha-${item.id}`}
-                              onClick={() => onConvertAlphaToIzin?.(item.id)}
+                              onClick={() => {
+                                onConvertAlphaToIzin?.(item.id);
+                                toast.success(
+                                  `Status Alpha ${item.employeeName} dikonfirmasi menjadi Izin.`
+                                );
+                              }}
                               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -849,7 +877,22 @@ export const MonitoringPanel: React.FC<MonitoringPanelProps> = ({
                             <button
                               type="button"
                               data-testid={`reject-alpha-${item.id}`}
-                              onClick={() => onRejectLeave(item.id)}
+                              onClick={async () => {
+                                const accepted = await confirm({
+                                  title: 'Tolak Klarifikasi & Tetapkan Alpha?',
+                                  message: `Apakah Anda yakin ingin menolak klarifikasi ${item.employeeName} (${item.dateRange}) dan menetapkan status tetap Alpha?`,
+                                  detail:
+                                    'Status Alpha mengikat akan memengaruhi rekap absensi dan perhitungan payroll periode berjalan.',
+                                  confirmLabel: 'Ya, Tetap Alpha',
+                                  cancelLabel: 'Batal',
+                                  tone: 'danger',
+                                });
+                                if (!accepted) return;
+                                onRejectLeave(item.id);
+                                toast.warning(
+                                  `Klarifikasi ${item.employeeName} ditolak; status ditetapkan Alpha.`
+                                );
+                              }}
                               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#DC3545] bg-white hover:bg-[#FEF2F2] border border-[#E2E8F0] rounded-[4px] cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" aria-hidden="true" />

@@ -19,6 +19,7 @@ import {
   WorkPolicyConfig,
 } from '../../data/masterAdminData';
 import { isValidMapsUrl } from '../../utils/mapsUrl';
+import { useConfirm, useToast } from '../shared/FeedbackProvider';
 
 interface PoliciesPanelProps {
   policy: WorkPolicyConfig;
@@ -39,6 +40,8 @@ export const PoliciesPanel: React.FC<PoliciesPanelProps> = ({
   onRemoveLocation,
   onSyncLocationsFromEntities,
 }) => {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [draft, setDraft] = useState<WorkPolicyConfig>(policy);
   const [savedNotice, setSavedNotice] = useState<string>('');
 
@@ -1087,14 +1090,44 @@ export const PoliciesPanel: React.FC<PoliciesPanelProps> = ({
                   <td className="py-3 px-6 text-right whitespace-nowrap space-x-3">
                     <button
                       type="button"
-                      onClick={() => onToggleLocationStatus(loc.id)}
+                      onClick={async () => {
+                        if (loc.status === 'Aktif') {
+                          const accepted = await confirm({
+                            title: 'Nonaktifkan Lokasi Presensi?',
+                            message: `Apakah Anda yakin ingin menonaktifkan titik geofence "${loc.name}" (${loc.entityName})?`,
+                            detail:
+                              'Karyawan tidak akan bisa melakukan absensi pada titik lokasi ini selama berstatus Nonaktif.',
+                            confirmLabel: 'Ya, Nonaktifkan',
+                            cancelLabel: 'Batal',
+                            tone: 'warning',
+                          });
+                          if (!accepted) return;
+                          onToggleLocationStatus(loc.id);
+                          toast.warning(`Lokasi presensi "${loc.name}" dinonaktifkan.`);
+                        } else {
+                          onToggleLocationStatus(loc.id);
+                          toast.success(`Lokasi presensi "${loc.name}" diaktifkan kembali.`);
+                        }
+                      }}
                       className="text-xs font-semibold text-[#1468E8] hover:text-[#102B69] cursor-pointer"
                     >
                       {loc.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => onRemoveLocation(loc.id)}
+                      onClick={async () => {
+                        const accepted = await confirm({
+                          title: 'Apakah Anda yakin ingin menghapus lokasi presensi?',
+                          message: `Titik lokasi "${loc.name}" (${loc.entityName}, radius ${loc.radiusMeters} m) akan dihapus dari daftar geofence.`,
+                          detail: 'Tindakan ini akan dicatat di Log Audit kebijakan absensi.',
+                          confirmLabel: 'Ya, Hapus Lokasi',
+                          cancelLabel: 'Batal',
+                          tone: 'danger',
+                        });
+                        if (!accepted) return;
+                        onRemoveLocation(loc.id);
+                        toast.success(`Lokasi presensi "${loc.name}" berhasil dihapus.`);
+                      }}
                       aria-label={`Hapus lokasi ${loc.name}`}
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[#DC3545] hover:underline cursor-pointer"
                     >

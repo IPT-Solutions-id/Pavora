@@ -31,6 +31,7 @@ import {
 } from '../../data/masterAdminData';
 import { ApplicantProfileRecord } from '../../data/recruitmentData';
 import { isPortalRoleTemporarilyDisabled } from '../../utils/validation';
+import { useConfirm, useToast } from '../shared/FeedbackProvider';
 
 interface UsersRbacPanelProps {
   users: UserAccountRecord[];
@@ -111,6 +112,8 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
   onToggleApplicantAccountStatus,
   onResetOrUpdateApplicantPassword,
 }) => {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<AccessAccountTab>('employees');
   const [query, setQuery] = useState('');
   const [internalRoleFilter, setInternalRoleFilter] = useState<InternalRoleFilter>('Semua');
@@ -879,14 +882,30 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
                                   <button
                                     type="button"
                                     disabled={roleLocked}
-                                    onClick={() => {
+                                    onClick={async () => {
                                       if (roleLocked) return;
+                                      if (user.status === 'Aktif') {
+                                        const accepted = await confirm({
+                                          title: 'Nonaktifkan Akun Internal?',
+                                          message: `Apakah Anda yakin ingin menonaktifkan akun ${user.fullName} (${user.employeeCode} · ${user.role})?`,
+                                          detail:
+                                            'Pengguna tidak akan dapat masuk ke portal sampai akun diaktifkan kembali.',
+                                          confirmLabel: 'Ya, Nonaktifkan',
+                                          cancelLabel: 'Batal',
+                                          tone: 'warning',
+                                        });
+                                        if (!accepted) return;
+                                      }
                                       onToggleUserStatus(user.id);
-                                      setFeedbackBanner(
-                                        `Status akun ${user.fullName} diubah menjadi ${
-                                          user.status === 'Aktif' ? 'Nonaktif' : 'Aktif'
-                                        }.`
-                                      );
+                                      const nextMsg = `Status akun ${user.fullName} diubah menjadi ${
+                                        user.status === 'Aktif' ? 'Nonaktif' : 'Aktif'
+                                      }.`;
+                                      setFeedbackBanner(nextMsg);
+                                      if (user.status === 'Aktif') {
+                                        toast.warning(nextMsg);
+                                      } else {
+                                        toast.success(nextMsg);
+                                      }
                                     }}
                                     className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-[4px] border transition-colors ${
                                       roleLocked
@@ -948,9 +967,9 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
                                       if (draftPassword.trim().length < 4) return;
                                       onResetOrUpdateUserPassword(user.id, draftPassword.trim());
                                       setResetTargetId(null);
-                                      setFeedbackBanner(
-                                        `PIN login ${user.fullName} (${user.employeeCode}) berhasil diperbarui.`
-                                      );
+                                      const msg = `PIN login ${user.fullName} (${user.employeeCode}) berhasil diperbarui.`;
+                                      setFeedbackBanner(msg);
+                                      toast.success(msg);
                                     }}
                                     className="px-3 py-1.5 font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] cursor-pointer"
                                   >
@@ -1230,14 +1249,30 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
                                     ? 'Akun karyawan Resign otomatis nonaktif. Ubah status SDM di Data Karyawan jika ingin mengaktifkan.'
                                     : undefined
                                 }
-                                onClick={() => {
+                                onClick={async () => {
                                   if (emp.status === 'Resign') return;
+                                  if (!locked) {
+                                    const accepted = await confirm({
+                                      title: 'Nonaktifkan Akses Login Karyawan?',
+                                      message: `Apakah Anda yakin ingin menonaktifkan sementara akses login ${emp.fullName} (${emp.employeeCode})?`,
+                                      detail:
+                                        'Karyawan tidak dapat melakukan absensi atau pengajuan cuti hingga akses diaktifkan kembali.',
+                                      confirmLabel: 'Ya, Nonaktifkan',
+                                      cancelLabel: 'Batal',
+                                      tone: 'warning',
+                                    });
+                                    if (!accepted) return;
+                                  }
                                   onToggleEmployeeAccountStatus(emp.id);
-                                  setFeedbackBanner(
-                                    locked
-                                      ? `Akses login akun karyawan ${emp.fullName} (${emp.employeeCode}) telah diaktifkan kembali.`
-                                      : `Akses login akun karyawan ${emp.fullName} (${emp.employeeCode}) telah dinonaktifkan sementara.`
-                                  );
+                                  const msg = locked
+                                    ? `Akses login akun karyawan ${emp.fullName} (${emp.employeeCode}) telah diaktifkan kembali.`
+                                    : `Akses login akun karyawan ${emp.fullName} (${emp.employeeCode}) telah dinonaktifkan sementara.`;
+                                  setFeedbackBanner(msg);
+                                  if (locked) {
+                                    toast.success(msg);
+                                  } else {
+                                    toast.warning(msg);
+                                  }
                                 }}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-[4px] border transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                                   locked
@@ -1294,8 +1329,10 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
                                         ...prev,
                                         [emp.id]: true,
                                       }));
-                                      setFeedbackBanner(
-                                        `PIN / Kata Sandi untuk ${emp.fullName} (${emp.employeeCode}) diperbarui menjadi "${draftPassword.trim()}". Klik tombol WA/Email untuk mengirimkannya.`
+                                      const msg = `PIN / Kata Sandi untuk ${emp.fullName} (${emp.employeeCode}) diperbarui menjadi "${draftPassword.trim()}". Klik tombol WA/Email untuk mengirimkannya.`;
+                                      setFeedbackBanner(msg);
+                                      toast.success(
+                                        `PIN login ${emp.fullName} (${emp.employeeCode}) berhasil diperbarui.`
                                       );
                                     }}
                                     className="px-3 py-1.5 font-semibold text-white bg-[#1468E8] hover:bg-[#102B69] rounded-[4px] cursor-pointer"
@@ -1505,13 +1542,27 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={async () => {
+                                  if (!app.accountDisabled) {
+                                    const accepted = await confirm({
+                                      title: 'Nonaktifkan Akun Pelamar?',
+                                      message: `Apakah Anda yakin ingin menonaktifkan akun pelamar ${app.fullName} (${app.applicantCode})?`,
+                                      confirmLabel: 'Ya, Nonaktifkan',
+                                      cancelLabel: 'Batal',
+                                      tone: 'warning',
+                                    });
+                                    if (!accepted) return;
+                                  }
                                   onToggleApplicantAccountStatus(app.id);
-                                  setFeedbackBanner(
-                                    app.accountDisabled
-                                      ? `Akun pelamar ${app.fullName} (${app.applicantCode}) diaktifkan.`
-                                      : `Akun pelamar ${app.fullName} (${app.applicantCode}) dinonaktifkan.`
-                                  );
+                                  const msg = app.accountDisabled
+                                    ? `Akun pelamar ${app.fullName} (${app.applicantCode}) diaktifkan.`
+                                    : `Akun pelamar ${app.fullName} (${app.applicantCode}) dinonaktifkan.`;
+                                  setFeedbackBanner(msg);
+                                  if (app.accountDisabled) {
+                                    toast.success(msg);
+                                  } else {
+                                    toast.warning(msg);
+                                  }
                                 }}
                                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-[4px] border cursor-pointer ${
                                   app.accountDisabled
@@ -1549,9 +1600,9 @@ export const UsersRbacPanel: React.FC<UsersRbacPanelProps> = ({
                                         draftPassword.trim()
                                       );
                                       setResetTargetId(null);
-                                      setFeedbackBanner(
-                                        `PIN akun pelamar ${app.fullName} berhasil diperbarui.`
-                                      );
+                                      const msg = `PIN akun pelamar ${app.fullName} berhasil diperbarui.`;
+                                      setFeedbackBanner(msg);
+                                      toast.success(msg);
                                     }}
                                     className="px-3 py-1.5 font-semibold text-white bg-[#1468E8] rounded-[4px] cursor-pointer"
                                   >

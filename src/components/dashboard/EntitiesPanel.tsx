@@ -23,6 +23,7 @@ import {
 import { formatRupiahDot } from '../../utils/pkwtDocument';
 import { isValidMapsUrl, parseGoogleMapsUrl } from '../../utils/mapsUrl';
 import { PlacementMapPicker } from './PlacementMapPicker';
+import { useConfirm, useToast } from '../shared/FeedbackProvider';
 
 interface EntitiesPanelProps {
   entities: EntityRecord[];
@@ -125,6 +126,8 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
   onRemoveClientEntity,
   onUpdateUserScope,
 }) => {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('Semua');
 
@@ -227,8 +230,19 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
     });
   };
 
-  const removeSupportedPlacementRow = (idx: number) => {
+  const removeSupportedPlacementRow = async (idx: number) => {
     const row = draft.supportedPlacements[idx];
+    const hasContent = Boolean(row && (row.name.trim() || row.area.trim() || row.mapsUrl.trim()));
+    if (hasContent) {
+      const accepted = await confirm({
+        title: 'Hapus Lokasi Penempatan?',
+        message: `Apakah Anda yakin ingin menghapus lokasi cabang "${row.name.trim() || row.area.trim() || 'Penempatan'}" dari daftar klien ini?`,
+        confirmLabel: 'Ya, Hapus Lokasi',
+        cancelLabel: 'Batal',
+        tone: 'danger',
+      });
+      if (!accepted) return;
+    }
     if (row && activeMapPlacementId === row.id) {
       setActiveMapPlacementId(null);
     }
@@ -236,6 +250,9 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
       ...prev,
       supportedPlacements: prev.supportedPlacements.filter((_, i) => i !== idx),
     }));
+    if (hasContent) {
+      toast.info(`Baris penempatan "${row.name.trim() || 'Cabang'}" dihapus dari draf.`);
+    }
   };
 
   const addSupportedPositionRow = () => {
@@ -263,11 +280,66 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
     }));
   };
 
-  const removeSupportedPositionRow = (idx: number) => {
+  const removeSupportedPositionRow = async (idx: number) => {
+    const row = draft.supportedPositions[idx];
+    const hasContent = Boolean(row && (row.title.trim() || row.department.trim()));
+    if (hasContent) {
+      const accepted = await confirm({
+        title: 'Hapus Posisi Jabatan?',
+        message: `Apakah Anda yakin ingin menghapus posisi "${row.title.trim() || row.department.trim()}" dari daftar jabatan klien ini?`,
+        confirmLabel: 'Ya, Hapus Posisi',
+        cancelLabel: 'Batal',
+        tone: 'danger',
+      });
+      if (!accepted) return;
+    }
     setDraft((prev) => ({
       ...prev,
       supportedPositions: prev.supportedPositions.filter((_, i) => i !== idx),
     }));
+    if (hasContent) {
+      toast.info(`Posisi "${row.title.trim() || 'Jabatan'}" dihapus dari draf.`);
+    }
+  };
+
+  const handleToggleEntityStatusClick = async (entity: EntityRecord) => {
+    if (entity.status === 'Aktif') {
+      const accepted = await confirm({
+        title: `Nonaktifkan ${entity.category === 'Internal' ? 'Unit Internal' : 'Klien Penempatan'}?`,
+        message: `Apakah Anda yakin ingin menonaktifkan "${entity.name}" (${entity.code})?`,
+        detail:
+          entity.employeeCount > 0
+            ? `Saat ini terdapat ${entity.employeeCount} personel terdaftar pada cakupan ini.`
+            : 'Entitas nonaktif tidak akan muncul pada daftar penempatan aktif.',
+        confirmLabel: 'Ya, Nonaktifkan',
+        cancelLabel: 'Batal',
+        tone: 'warning',
+      });
+      if (!accepted) return;
+      onToggleEntityStatus(entity.id);
+      toast.warning(`${entity.name} berhasil dinonaktifkan.`);
+      return;
+    }
+
+    onToggleEntityStatus(entity.id);
+    toast.success(`${entity.name} berhasil diaktifkan kembali.`);
+  };
+
+  const handleRemoveClientEntityClick = async (entity: EntityRecord) => {
+    const accepted = await confirm({
+      title: 'Apakah Anda yakin ingin menghapus klien ini?',
+      message: `Data mitra klien "${entity.name}" (${entity.code}) beserta konfigurasi penempatan dan daftar posisinya akan dihapus.`,
+      detail:
+        entity.employeeCount > 0
+          ? `Perhatian: ${entity.employeeCount} personel tercatat pada klien ini. Pastikan relokasi data sudah sesuai.`
+          : 'Tindakan ini akan dicatat di Log Audit.',
+      confirmLabel: 'Ya, Hapus Klien',
+      cancelLabel: 'Batal',
+      tone: 'danger',
+    });
+    if (!accepted) return;
+    onRemoveClientEntity(entity.id);
+    toast.success(`Klien ${entity.name} berhasil dihapus.`);
   };
 
   const toggleAdminSelection = (adminId: string) => {
@@ -659,7 +731,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => onToggleEntityStatus(entity.id)}
+                            onClick={() => void handleToggleEntityStatusClick(entity)}
                             className="px-2 py-1.5 text-xs font-semibold text-[#1468E8] hover:text-[#102B69] cursor-pointer"
                           >
                             {entity.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
@@ -668,7 +740,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
                           {entity.category === 'Klien Penempatan' && (
                             <button
                               type="button"
-                              onClick={() => onRemoveClientEntity(entity.id)}
+                              onClick={() => void handleRemoveClientEntityClick(entity)}
                               aria-label={`Hapus klien ${entity.name}`}
                               className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-[#DC3545] hover:underline cursor-pointer"
                             >
@@ -1027,7 +1099,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
 
                               <button
                                 type="button"
-                                onClick={() => removeSupportedPlacementRow(idx)}
+                                onClick={() => void removeSupportedPlacementRow(idx)}
                                 aria-label={`Hapus penempatan ${loc.name || idx + 1}`}
                                 className="p-2 text-[#DC3545] hover:bg-[#FEF2F2] rounded-[4px] shrink-0 cursor-pointer"
                               >
@@ -1169,7 +1241,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
                         <div className="sm:col-span-1 flex justify-end">
                           <button
                             type="button"
-                            onClick={() => removeSupportedPositionRow(idx)}
+                            onClick={() => void removeSupportedPositionRow(idx)}
                             aria-label={`Hapus posisi ${pos.title}`}
                             className="p-2 text-[#DC3545] hover:bg-[#FEF2F2] rounded-[4px] cursor-pointer"
                           >
